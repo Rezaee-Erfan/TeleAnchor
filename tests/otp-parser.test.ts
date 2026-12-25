@@ -1,0 +1,123 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  extractTelegramOtp,
+  findLatestOtpFromMessages,
+  normalizeDigits,
+} from '../src/services/otp-parser.ts';
+
+describe('Telegram 777000 OTP parser', () => {
+  it('normalizes Persian and Arabic-Indic digits', () => {
+    assert.equal(normalizeDigits('۰۱۲۳۴۵۶۷۸۹'), '0123456789');
+    assert.equal(normalizeDigits('٠١٢٣٤٥٦٧٨٩'), '0123456789');
+  });
+
+  it('extracts canonical English Telegram login codes', () => {
+    const standard =
+      'Login code: 58392. Do not give this code to anyone, even if they say they are from Telegram!';
+    assert.equal(extractTelegramOtp(standard), '58392');
+
+    const withWarning =
+      'Login code: 04219. Do not give this code to anyone, even if they say they are from Telegram!\n\nThis code can be used to log in to your Telegram account. We never ask it for anything else.';
+    assert.equal(extractTelegramOtp(withWarning), '04219');
+
+    const webLogin = 'Web login code. Dear User, we received a request. Your login code is 99104.';
+    assert.equal(extractTelegramOtp(webLogin), '99104');
+
+    const useCode = 'Use code 73612 to log in to Telegram Desktop.';
+    assert.equal(extractTelegramOtp(useCode), '73612');
+
+    const confirmation = 'Confirmation code: 31415';
+    assert.equal(extractTelegramOtp(confirmation), '31415');
+  });
+
+  it('extracts Persian Telegram login codes (ASCII and Persian digits)', () => {
+    assert.equal(
+      extractTelegramOtp('کد ورود: 48291. این کد را در اختیار هیچ‌کس قرار ندهید.'),
+      '48291'
+    );
+    assert.equal(
+      extractTelegramOtp('کد ورود شما: ۷۶۵۴۳\nاین کد را حتی به کارمندان تلگرام ندهید.'),
+      '76543'
+    );
+    assert.equal(
+      extractTelegramOtp('کد ورود تلگرام: ۱۲۳۴۵'),
+      '12345'
+    );
+    assert.equal(
+      extractTelegramOtp('کد تأیید ورود: ۵۴۳۲۱'),
+      '54321'
+    );
+    assert.equal(
+      extractTelegramOtp('کد تایید: 67890'),
+      '67890'
+    );
+  });
+
+  it('extracts common localized login codes (Russian, Arabic, Spanish, Turkish, German, French)', () => {
+    assert.equal(extractTelegramOtp('Код для входа в Telegram: 11223.'), '11223');
+    assert.equal(extractTelegramOtp('رمز الدخول: ٤٤٥٥٦'), '44556');
+    assert.equal(extractTelegramOtp('Código de inicio de sesión: 77889'), '77889');
+    assert.equal(extractTelegramOtp('Giriş kodu: 90123'), '90123');
+    assert.equal(extractTelegramOtp('Login-Code: 34567'), '34567');
+    assert.equal(extractTelegramOtp('Code de connexion : 56789'), '56789');
+  });
+
+  it('rejects non-OTP Telegram service messages (zero false positives)', () => {
+    const newLoginAlert =
+      'New login. Dear Reza, we detected a login into your account from a new device on 25/12/2026 at 18:10:00 UTC.\nDevice: iPhone 15\nLocation: Tehran, Iran\nIP: 185.143.234.12';
+    assert.equal(extractTelegramOtp(newLoginAlert), null);
+
+    const passwordChanged =
+      'Your Two-Step Verification password has been changed on 25/12/2026. Ticket ID: 98765.';
+    assert.equal(extractTelegramOtp(passwordChanged), null);
+
+    const accountDeletion =
+      'Your account is scheduled for deletion in 7 days. Ref 12345.';
+    assert.equal(extractTelegramOtp(accountDeletion), null);
+
+    const persianNewLogin =
+      'ورود جدید به حساب کاربری شما از دستگاه Chrome با کد پیگیری 12345 شناسایی شد.';
+    assert.equal(extractTelegramOtp(persianNewLogin), null);
+
+    const sixDigitCode = 'Login code: 123456.';
+    assert.equal(extractTelegramOtp(sixDigitCode), null);
+
+    const fourDigitCode = 'Login code: 1234.';
+    assert.equal(extractTelegramOtp(fourDigitCode), null);
+
+    const randomNumbers = 'Welcome to Telegram! Update version 11.4.2 build 54321 is available.';
+    assert.equal(extractTelegramOtp(randomNumbers), null);
+
+    const genericPromo = 'Telegram Premium is now available with new features for 20265 users!';
+    assert.equal(extractTelegramOtp(genericPromo), null);
+
+    assert.equal(extractTelegramOtp(''), null);
+    assert.equal(extractTelegramOtp(null), null);
+    assert.equal(extractTelegramOtp(undefined), null);
+  });
+
+  it('returns the newest valid OTP while skipping newer non-OTP alerts', () => {
+    const match = findLatestOtpFromMessages([
+      { text: 'Login code: 11111.', date: 1700000100 },
+      { text: 'Login code: 22222.', date: 1700000300 },
+      {
+        text: 'New login. Dear Alice, we detected a login into your account from Chrome.',
+        date: 1700000400,
+      },
+      { text: 'Unrelated service message 99999', date: 1700000500 },
+    ]);
+
+    assert.deepEqual(match, { code: '22222', receivedAt: 1700000300 });
+  });
+
+  it('returns null when no messages contain a valid OTP', () => {
+    assert.equal(
+      findLatestOtpFromMessages([
+        { text: 'Hello from Telegram', date: 1700000100 },
+        { text: 'New login. Dear User, we detected a login into your account.', date: 1700000200 },
+      ]),
+      null
+    );
+  });
+});

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <title>TeleAnchor</title>
+  <link rel="stylesheet" href="/tokens.css" />
+  <link rel="stylesheet" href="/primitives.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <circle cx="12" cy="5" r="2.5"></circle>
+            <line x1="12" y1="7.5" x2="12" y2="21"></line>
+            <path d="M5 13H2a10 10 0 0 0 20 0h-3"></path>
+          </svg>
+        </span>
+        <span data-i18n="appName">TeleAnchor</span>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="theme-toggle-btn" class="btn btn-ghost btn-icon" aria-label="Toggle theme"></button>
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="fa">FA</button>
+        </div>
+        <button type="button" id="logout-btn" class="btn btn-ghost btn-icon hidden" aria-label="Sign out"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="center-wrap">
+    <div class="page-narrow" style="width:100%;">
+      <!-- Login View -->
+      <section id="login-view" class="section">
+        <h1 class="section-title mb-3" style="font-size:18px;" data-i18n="portalTitle">Login Code</h1>
+        <form id="login-form" autocomplete="off">
+          <div class="field">
+            <label class="field-label" for="access-key-input" data-i18n="accessKeyLabel">Access key</label>
+            <input
+              id="access-key-input"
+              type="text"
+              class="input mono ltr"
+              spellcheck="false"
+              autocapitalize="characters"
+              required
+              data-i18n-placeholder="accessKeyPlaceholder"
+              placeholder="OTP-XXXX-XXXX-XXXX"
+              style="text-align:center;"
+            />
+            <div id="login-error" class="field-error hidden"></div>
+          </div>
+          <button type="submit" id="login-submit" class="btn btn-primary btn-block" data-i18n="signInBtn">Sign in</button>
+        </form>
+      </section>
+
+      <!-- Authenticated OTP View -->
+      <section id="otp-view" class="hidden">
+        <!-- Progressive multi-account switcher (hidden if <= 1 account) -->
+        <div id="member-account-switcher" class="account-switcher hidden" role="tablist"></div>
+
+        <div class="section">
+          <div class="row-between">
+            <div>
+              <div id="member-name" style="font-weight:700; font-size:15.5px;"></div>
+              <div id="member-meta" class="section-meta" style="margin-top:2px;"></div>
+            </div>
+            <span id="account-status-chip" class="chip chip-ok">
+              <span class="status-dot dot-ok"></span>
+              <span id="account-status-text" data-i18n="active">Active</span>
+            </span>
+          </div>
+
+          <div id="otp-notice" class="notice hidden mt-3" style="margin-bottom:0;"></div>
+
+          <div id="otp-boxes" class="otp-grid" aria-live="polite"></div>
+
+          <div id="otp-progress-wrap" class="otp-progress hidden">
+            <div id="otp-progress-bar" class="otp-progress-bar" style="width:0%;"></div>
+          </div>
+
+          <div class="otp-meta-row">
+            <span id="otp-age-text"></span>
+            <button type="button" id="copy-otp-btn" class="btn btn-secondary btn-sm hidden"></button>
+          </div>
+
+          <button type="button" id="fetch-otp-btn" class="btn btn-primary btn-block" data-i18n="getCodeBtn">Get code</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="page-footer" data-i18n="footerNote">OTP-only relay · 777000 only</footer>
+
+  <script src="/i18n.js"></script>
+  <script src="/ui.js"></script>
+  <script src="/common.js"></script>
+  <script src="/portal.js"></script>
+</body>
+</html>

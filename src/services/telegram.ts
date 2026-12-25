@@ -1,0 +1,727 @@
+import {
+  Api,
+  Client,
+  StorageMemory,
+  errors as MtkrutoErrors,
+  handleMigrationError,
+  setLogVerbosity,
+  transportProviderWebSocket,
+} from '@mtkruto/browser';
+import type { ActiveSessionInfo, Env, TelegramAccountMeta } from '../types.ts';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  decryptSecret,
+  encryptSecret,
+  maskPhoneNumber,
+} from './crypto.ts';
+import {
+  createAccountRecord,
+  getAccountById,
+  getConfigs,
+  resolveEncryptionKey,
+  setAccountStatus,
+  setConfigs,
+  updateAccountMetaAndPing,
+  updateAccountSession,
+} from './db.ts';
+import { findLatestOtpFromMessages } from './otp-parser.ts';
+
+// Keep MTProto debug logs silent so nothing sensitive hits Worker observability logs.
+setLogVerbosity(0);
+
+const TELEGRAM_SERVICE_USER_ID = 777000n;
+const CLIENT_APP_VERSION = 'TeleAnchor 2.0';
+const CLIENT_DEVICE_MODEL = 'Cloudflare Worker';
+
+export type TelegramErrorCode =
+  | 'session_expired'
+  | 'session_unlinked'
+  | 'invalid_auth_string'
+  | 'invalid_api_id'
+  | 'invalid_phone'
+  | 'invalid_code'
+  | 'code_expired'
+  | 'password_needed'
+  | 'invalid_2fa_password'
+  | 'flood_wait'
+  | 'no_otp_found'
+  | 'account_not_found'
+  | 'cannot_kill_current'
+  | 'generic';
+
+export class TelegramServiceError extends Error {
+  readonly code: TelegramErrorCode;
+  readonly httpStatus: number;
+  readonly retryAfterSeconds?: number;
+
+  constructor(code: TelegramErrorCode, message: string, httpStatus = 502, retryAfterSeconds?: number) {
+    super(message);
+    this.name = 'TelegramServiceError';
+    this.code = code;
+    this.httpStatus = httpStatus;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+export function isSessionExpiredError(err: unknown): boolean {
+  return (
+    err instanceof MtkrutoErrors.AuthKeyUnregistered ||
+    err instanceof MtkrutoErrors.AuthKeyInvalid ||
+    err instanceof MtkrutoErrors.AuthKeyDuplicated ||
+    err instanceof MtkrutoErrors.SessionRevoked ||
+    err instanceof MtkrutoErrors.SessionExpired ||
+    err instanceof MtkrutoErrors.UserDeactivated ||
+    err instanceof MtkrutoErrors.UserDeactivatedBan
+  );
+}
+
+export function mapTelegramError(err: unknown): TelegramServiceError {
+  if (err instanceof TelegramServiceError) return err;
+
+  if (err instanceof MtkrutoErrors.FloodWait) {
+    const wait = Math.max(1, Math.ceil(err.seconds || 30));
+    return new TelegramServiceError('flood_wait', `Telegram flood wait: ${wait}s`, 429, wait);
+  }
+  if (isSessionExpiredError(err)) {
+    return new TelegramServiceError(
+      'session_expired',
+      'Telegram session expired or was revoked.',
+      401
+    );
+  }
+  if (err instanceof MtkrutoErrors.SessionPasswordNeeded) {
+    return new TelegramServiceError(
+      'password_needed',
+      'Two-step verification password is required.',
+      400
+    );
+  }
+  if (err instanceof MtkrutoErrors.PasswordHashInvalid) {
+    return new TelegramServiceError('invalid_2fa_password', 'Incorrect 2FA password.', 401);
+  }
+  if (err instanceof MtkrutoErrors.PhoneCodeInvalid || err instanceof MtkrutoErrors.PhoneCodeEmpty) {
+    return new TelegramServiceError('invalid_code', 'Invalid verification code.', 400);
+  }
+  if (err instanceof MtkrutoErrors.PhoneCodeExpired) {
+    return new TelegramServiceError('code_expired', 'Verification code expired.', 400);
+  }
+  if (err instanceof MtkrutoErrors.PhoneNumberInvalid) {
+    return new TelegramServiceError('invalid_phone', 'Invalid phone number.', 400);
+  }
+  if (err instanceof MtkrutoErrors.ApiIdInvalid) {
+    return new TelegramServiceError('invalid_api_id', 'Invalid Telegram API ID or hash.', 400);
+  }
+
+  const msg = err instanceof Error ? err.message : 'Telegram request failed';
+  return new TelegramServiceError('generic', msg, 502);
+}
+
+function createWorkerClient(params: {
+  storage?: StorageMemory;
+  apiId?: number;
+  apiHash?: string;
+  authString?: string;
+}): Client {
+  return new Client({
+    storage: params.storage ?? new StorageMemory(),
+    apiId: params.apiId,
+    apiHash: params.apiHash,
+    authString: params.authString,
+    transportProvider: transportProviderWebSocket({ wss: true }),
+    disableUpdates: true,
+    appVersion: CLIENT_APP_VERSION,
+    deviceModel: CLIENT_DEVICE_MODEL,
+  });
+}
+
+async function safeDisconnect(client: Client): Promise<void> {
+  try {
+    await client.disconnect();
+  } catch {
+    // Ignore disconnect errors during stateless teardown
+  }
+}
+
+function extractAccountMeta(me: {
+  id: number;
+  firstName: string;
+  lastName?: string;
+  username?: string;
+  phoneNumber?: string;
+}): TelegramAccountMeta {
+  const fullName = [me.firstName, me.lastName].filter(Boolean).join(' ').trim();
+  return {
+    firstName: fullName || 'Telegram Account',
+    maskedPhone: maskPhoneNumber(me.phoneNumber),
+    username: me.username ?? '',
+    userId: String(me.id),
+  };
+}
+
+export interface StoredTelegramCredentials {
+  apiId: number;
+  apiHash: string;
+  authString: string;
+}
+
+export async function loadGlobalApiCredentials(
+  env: Env
+): Promise<{ apiId: number; apiHash: string }> {
+  const cfg = await getConfigs(env.DB, ['api_id_enc', 'api_hash_enc']);
+  if (!cfg.api_id_enc || !cfg.api_hash_enc) {
+    throw new TelegramServiceError('invalid_api_id', 'Global Telegram API credentials are not set.', 409);
+  }
+  const { key } = await resolveEncryptionKey(env);
+  const [apiIdStr, apiHash] = await Promise.all([
+    decryptSecret(cfg.api_id_enc, key),
+    decryptSecret(cfg.api_hash_enc, key),
+  ]);
+  const apiId = Number(apiIdStr);
+  if (!Number.isInteger(apiId) || apiId <= 0 || !apiHash) {
+    throw new TelegramServiceError('invalid_api_id', 'Global Telegram API credentials are invalid.', 409);
+  }
+  return { apiId, apiHash };
+}
+
+export async function loadCredentials(
+  env: Env,
+  accountId: string
+): Promise<StoredTelegramCredentials & { label: string }> {
+  const account = await getAccountById(env.DB, accountId);
+  if (!account) {
+    throw new TelegramServiceError('account_not_found', 'Telegram account not found.', 404);
+  }
+  const { key } = await resolveEncryptionKey(env);
+  let apiIdStr: string;
+  let apiHash: string;
+
+  if (account.api_id_enc && account.api_hash_enc) {
+    [apiIdStr, apiHash] = await Promise.all([
+      decryptSecret(account.api_id_enc, key),
+      decryptSecret(account.api_hash_enc, key),
+    ]);
+  } else {
+    const globalApi = await loadGlobalApiCredentials(env);
+    apiIdStr = String(globalApi.apiId);
+    apiHash = globalApi.apiHash;
+  }
+
+  const authString = await decryptSecret(account.auth_string_enc, key);
+  const apiId = Number(apiIdStr);
+  if (!Number.isInteger(apiId) || apiId <= 0 || !apiHash || !authString) {
+    throw new TelegramServiceError('session_unlinked', 'Stored Telegram credentials are invalid.', 409);
+  }
+  return { apiId, apiHash, authString, label: account.label };
+}
+
+async function withConnectedClient<T>(
+  env: Env,
+  accountId: string,
+  fn: (client: Client) => Promise<T>
+): Promise<T> {
+  const creds = await loadCredentials(env, accountId);
+  const client = createWorkerClient({
+    apiId: creds.apiId,
+    apiHash: creds.apiHash,
+    authString: creds.authString,
+  });
+
+  try {
+    await client.connect();
+    return await fn(client);
+  } catch (err) {
+    if (isSessionExpiredError(err)) {
+      await setAccountStatus(env.DB, accountId, 'expired');
+    }
+    throw mapTelegramError(err);
+  } finally {
+    await safeDisconnect(client);
+  }
+}
+
+/**
+ * Operation 1: Verify an imported MTKruto auth string and return metadata.
+ * Used during Setup Wizard Mode 1 and Owner re-link flow.
+ */
+export async function validateAndInspectAuthString(params: {
+  apiId: number;
+  apiHash: string;
+  authString: string;
+}): Promise<TelegramAccountMeta> {
+  const trimmed = params.authString.trim();
+  if (trimmed.length < 16) {
+    throw new TelegramServiceError('invalid_auth_string', 'Auth string is too short.', 400);
+  }
+  const client = createWorkerClient({
+    apiId: params.apiId,
+    apiHash: params.apiHash,
+  });
+  try {
+    try {
+      await client.importAuthString(trimmed);
+    } catch {
+      throw new TelegramServiceError('invalid_auth_string', 'Invalid MTKruto auth string.', 400);
+    }
+    await client.connect();
+    const me = await client.getMe();
+    return extractAccountMeta(me);
+  } catch (err) {
+    throw mapTelegramError(err);
+  } finally {
+    await safeDisconnect(client);
+  }
+}
+
+/**
+ * Operation 2: Fetch the latest 5-digit Telegram login OTP from peer 777000 ONLY.
+ * Strictly reads only service notification messages — never accesses any user chat.
+ */
+export async function fetchLatestLoginCode(
+  env: Env,
+  accountId: string
+): Promise<{ code: string; receivedAt: number; ageSeconds: number }> {
+  return withConnectedClient(env, accountId, async (client) => {
+    const history = await client.invoke({
+      _: 'messages.getHistory',
+      peer: {
+        _: 'inputPeerUser',
+        user_id: TELEGRAM_SERVICE_USER_ID,
+        access_hash: 0n,
+      },
+      offset_id: 0,
+      offset_date: 0,
+      add_offset: 0,
+      limit: 5,
+      max_id: 0,
+      min_id: 0,
+      hash: 0n,
+    });
+
+    if (history._ === 'messages.messagesNotModified') {
+      throw new TelegramServiceError('no_otp_found', 'No login code found.', 404);
+    }
+
+    const candidates: Array<{ text: string; date: number }> = [];
+    for (const msg of history.messages) {
+      if (msg._ !== 'message') continue;
+      if (msg.out) continue;
+      if (msg.peer_id._ !== 'peerUser' || msg.peer_id.user_id !== TELEGRAM_SERVICE_USER_ID) {
+        continue;
+      }
+      if (typeof msg.message === 'string' && msg.message.length > 0) {
+        candidates.push({ text: msg.message, date: msg.date });
+      }
+    }
+
+    const parsed = findLatestOtpFromMessages(candidates);
+    if (!parsed) {
+      throw new TelegramServiceError(
+        'no_otp_found',
+        'No recent 5-digit login code found in service notifications (777000).',
+        404
+      );
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    return {
+      code: parsed.code,
+      receivedAt: parsed.receivedAt,
+      ageSeconds: Math.max(0, nowSec - parsed.receivedAt),
+    };
+  });
+}
+
+/**
+ * Operation 3: Lightweight keep-alive ping using getMe() to keep the anchor session alive.
+ */
+export async function pingSession(env: Env, accountId: string): Promise<TelegramAccountMeta> {
+  const meta = await withConnectedClient(env, accountId, async (client) => {
+    const me = await client.getMe();
+    return extractAccountMeta(me);
+  });
+  await updateAccountMetaAndPing(env.DB, accountId, meta);
+  return meta;
+}
+
+/**
+ * Operation 4a: List all active Telegram authorization sessions (Owner-only).
+ */
+export async function listActiveSessions(
+  env: Env,
+  accountId: string
+): Promise<ActiveSessionInfo[]> {
+  return withConnectedClient(env, accountId, async (client) => {
+    const sessions = await client.getAuthorizationSessions();
+    return sessions.map((s) => ({
+      hash: s.id,
+      deviceModel: s.deviceModel || 'Unknown device',
+      platform: s.platform || 'Unknown',
+      systemVersion: s.systemVersion || '',
+      appName: s.appName || 'Telegram',
+      appVersion: s.appVersion || '',
+      country: s.country || '',
+      region: s.region || '',
+      ip: s.ipAddress || '',
+      dateCreated: s.date,
+      dateActive: s.lastActivity,
+      current: s.isCurrent,
+    }));
+  });
+}
+
+/**
+ * Operation 4b: Terminate a single Telegram authorization session (Owner-only Kill-Switch).
+ * Refuses to terminate the current anchor session unless explicitly requested.
+ */
+export async function terminateSession(
+  env: Env,
+  accountId: string,
+  hash: string,
+  allowCurrent = false
+): Promise<void> {
+  if (!/^-?\d+$/.test(hash)) {
+    throw new TelegramServiceError('generic', 'Invalid session hash.', 400);
+  }
+  return withConnectedClient(env, accountId, async (client) => {
+    if (!allowCurrent) {
+      const sessions = await client.getAuthorizationSessions();
+      const target = sessions.find((s) => s.id === hash);
+      if (target?.isCurrent) {
+        throw new TelegramServiceError(
+          'cannot_kill_current',
+          'Cannot terminate the current anchor session.',
+          400
+        );
+      }
+    }
+    await client.removeAuthorizationSession(hash);
+  });
+}
+
+/**
+ * Operation 4c: Terminate ALL other active sessions except this anchor session.
+ */
+export async function terminateAllOtherSessions(env: Env, accountId: string): Promise<void> {
+  return withConnectedClient(env, accountId, async (client) => {
+    await client.removeAuthorizationSessions();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Stateless Multi-Step Direct Login Helpers (StorageMemory Snapshot <-> JSON)
+// ---------------------------------------------------------------------------
+
+function encodeStorageValue(val: unknown): unknown {
+  if (typeof val === 'bigint') {
+    return { __ta: 'bigint', v: val.toString() };
+  }
+  if (val instanceof Uint8Array) {
+    return { __ta: 'bytes', v: bytesToBase64(val) };
+  }
+  if (val instanceof Date) {
+    return { __ta: 'date', v: val.getTime() };
+  }
+  if (Array.isArray(val)) {
+    return val.map(encodeStorageValue);
+  }
+  if (typeof val === 'object' && val !== null) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = encodeStorageValue(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+function decodeStorageValue(val: unknown): unknown {
+  if (Array.isArray(val)) {
+    return val.map(decodeStorageValue);
+  }
+  if (typeof val === 'object' && val !== null) {
+    const rec = val as Record<string, unknown>;
+    if (rec.__ta === 'bigint' && typeof rec.v === 'string') {
+      return BigInt(rec.v);
+    }
+    if (rec.__ta === 'bytes' && typeof rec.v === 'string') {
+      return base64ToBytes(rec.v);
+    }
+    if (rec.__ta === 'date' && typeof rec.v === 'number') {
+      return new Date(rec.v);
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      out[k] = decodeStorageValue(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+export class SerializableStorageMemory extends StorageMemory {
+  exportDump(): string {
+    const entries: Array<[string, unknown]> = [];
+    for (const [k, v] of this.map.entries()) {
+      entries.push([k, encodeStorageValue(v)]);
+    }
+    return JSON.stringify(entries);
+  }
+
+  static fromDump(serialized: string): SerializableStorageMemory {
+    const storage = new SerializableStorageMemory();
+    const entries = JSON.parse(serialized) as Array<[string, unknown]>;
+    for (const [k, v] of entries) {
+      storage.map.set(k, decodeStorageValue(v));
+    }
+    return storage;
+  }
+}
+
+export function serializeStorageMap(storage: SerializableStorageMemory): string {
+  return storage.exportDump();
+}
+
+export function deserializeStorageMap(serialized: string): SerializableStorageMemory {
+  return SerializableStorageMemory.fromDump(serialized);
+}
+
+export interface DirectLoginState {
+  stage: 'awaiting_code' | 'awaiting_2fa';
+  phone: string;
+  phoneCodeHash: string;
+  apiId: number;
+  apiHash: string;
+  hasCustomApi?: boolean;
+  label?: string;
+  targetAccountId?: string;
+  storageDump: string;
+  ownerPasswordHash?: string;
+  ownerPasswordSalt?: string;
+  purpose: 'setup' | 'account_add' | 'account_relink';
+}
+
+export async function startDirectLoginStep(params: {
+  apiId: number;
+  apiHash: string;
+  phone: string;
+}): Promise<{ phoneCodeHash: string; storageDump: string }> {
+  const storage = new SerializableStorageMemory();
+  const client = createWorkerClient({
+    storage,
+    apiId: params.apiId,
+    apiHash: params.apiHash,
+  });
+
+  try {
+    await client.connect();
+    let sentCode: Api.auth_sentCode;
+    try {
+      sentCode = Api.as(
+        'auth.sentCode',
+        await client.invoke({
+          _: 'auth.sendCode',
+          phone_number: params.phone,
+          api_id: params.apiId,
+          api_hash: params.apiHash,
+          settings: { _: 'codeSettings' },
+        })
+      );
+    } catch (err) {
+      if (err instanceof MtkrutoErrors.Migrate) {
+        await client[handleMigrationError](err);
+        sentCode = Api.as(
+          'auth.sentCode',
+          await client.invoke({
+            _: 'auth.sendCode',
+            phone_number: params.phone,
+            api_id: params.apiId,
+            api_hash: params.apiHash,
+            settings: { _: 'codeSettings' },
+          })
+        );
+      } else {
+        throw err;
+      }
+    }
+
+    await client.storage.commit(true);
+    return {
+      phoneCodeHash: sentCode.phone_code_hash,
+      storageDump: serializeStorageMap(storage),
+    };
+  } catch (err) {
+    throw mapTelegramError(err);
+  } finally {
+    await safeDisconnect(client);
+  }
+}
+
+export type VerifyCodeOutcome =
+  | {
+      status: 'signed_in';
+      authString: string;
+      meta: TelegramAccountMeta;
+    }
+  | {
+      status: 'password_required';
+      storageDump: string;
+    };
+
+export async function verifyDirectLoginCodeStep(
+  state: DirectLoginState,
+  code: string
+): Promise<VerifyCodeOutcome> {
+  const storage = deserializeStorageMap(state.storageDump);
+  const client = createWorkerClient({
+    storage,
+    apiId: state.apiId,
+    apiHash: state.apiHash,
+  });
+
+  try {
+    await client.connect();
+    let auth: Api.auth_Authorization;
+    try {
+      auth = await client.invoke({
+        _: 'auth.signIn',
+        phone_number: state.phone,
+        phone_code: code,
+        phone_code_hash: state.phoneCodeHash,
+      });
+    } catch (err) {
+      if (err instanceof MtkrutoErrors.SessionPasswordNeeded) {
+        await client.storage.commit(true);
+        return {
+          status: 'password_required',
+          storageDump: serializeStorageMap(storage),
+        };
+      }
+      throw err;
+    }
+
+    if (auth._ === 'auth.authorizationSignUpRequired') {
+      throw new TelegramServiceError(
+        'generic',
+        'This phone number is not registered on Telegram yet.',
+        400
+      );
+    }
+
+    const userId = Number(Api.as('auth.authorization', auth).user.id);
+    await client.storage.auth.update((v) => {
+      v.userId = userId;
+      v.isBot = false;
+    });
+    await client.storage.commit(true);
+
+    const authString = await client.exportAuthString();
+    const me = await client.getMe();
+    return {
+      status: 'signed_in',
+      authString,
+      meta: extractAccountMeta(me),
+    };
+  } catch (err) {
+    throw mapTelegramError(err);
+  } finally {
+    await safeDisconnect(client);
+  }
+}
+
+export async function verifyDirectLogin2FAStep(
+  state: DirectLoginState,
+  password: string
+): Promise<{ authString: string; meta: TelegramAccountMeta }> {
+  const storage = deserializeStorageMap(state.storageDump);
+  const client = createWorkerClient({
+    storage,
+    apiId: state.apiId,
+    apiHash: state.apiHash,
+  });
+
+  try {
+    await client.connect();
+    const result = await client.checkPassword(password);
+    if (result.type === 'invalidPassword') {
+      throw new TelegramServiceError('invalid_2fa_password', 'Incorrect 2FA password.', 401);
+    }
+    const authString = await client.exportAuthString();
+    const me = await client.getMe();
+    return {
+      authString,
+      meta: extractAccountMeta(me),
+    };
+  } catch (err) {
+    throw mapTelegramError(err);
+  } finally {
+    await safeDisconnect(client);
+  }
+}
+
+/**
+ * Persist global API credentials during initial Setup Wizard or Owner Settings update.
+ */
+export async function saveGlobalApiCredentials(
+  env: Env,
+  apiId: number,
+  apiHash: string
+): Promise<void> {
+  const { key } = await resolveEncryptionKey(env);
+  const [apiIdEnc, apiHashEnc] = await Promise.all([
+    encryptSecret(String(apiId), key),
+    encryptSecret(apiHash, key),
+  ]);
+  await setConfigs(env.DB, [
+    ['api_id_enc', apiIdEnc],
+    ['api_hash_enc', apiHashEnc],
+  ]);
+}
+
+/**
+ * Encrypt and persist a new or re-linked Telegram account into telegram_accounts.
+ */
+export async function persistLinkedSession(
+  env: Env,
+  params: {
+    label: string;
+    apiId?: number;
+    apiHash?: string;
+    storeCustomApi?: boolean;
+    authString: string;
+    meta: TelegramAccountMeta;
+    targetAccountId?: string;
+  }
+): Promise<string> {
+  const { key } = await resolveEncryptionKey(env);
+  const authStringEnc = await encryptSecret(params.authString, key);
+  let apiIdEnc: string | null = null;
+  let apiHashEnc: string | null = null;
+
+  if (params.storeCustomApi && params.apiId && params.apiHash) {
+    [apiIdEnc, apiHashEnc] = await Promise.all([
+      encryptSecret(String(params.apiId), key),
+      encryptSecret(params.apiHash, key),
+    ]);
+  }
+
+  if (params.targetAccountId) {
+    await updateAccountSession(env.DB, params.targetAccountId, {
+      label: params.label || undefined,
+      apiIdEnc,
+      apiHashEnc,
+      authStringEnc,
+      meta: params.meta,
+    });
+    return params.targetAccountId;
+  }
+
+  const created = await createAccountRecord(env.DB, {
+    label: params.label || params.meta.firstName || 'Telegram Account',
+    apiIdEnc,
+    apiHashEnc,
+    authStringEnc,
+    meta: params.meta,
+  });
+  return created.id;
+}

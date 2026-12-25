@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <title>TeleAnchor · Setup</title>
+  <link rel="stylesheet" href="/tokens.css" />
+  <link rel="stylesheet" href="/primitives.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <circle cx="12" cy="5" r="2.5"></circle>
+            <line x1="12" y1="7.5" x2="12" y2="21"></line>
+            <path d="M5 13H2a10 10 0 0 0 20 0h-3"></path>
+          </svg>
+        </span>
+        <span data-i18n="appName">TeleAnchor</span>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="theme-toggle-btn" class="btn btn-ghost btn-icon" aria-label="Toggle theme"></button>
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="fa">FA</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="page page-narrow">
+    <h1 class="section-title mb-3" style="font-size:20px;" data-i18n="setupTitle">Setup</h1>
+
+    <div class="stepper">
+      <div class="step-seg active" id="step-ind-1">
+        <div class="step-bar"></div>
+        <span data-i18n="step1Label">Password</span>
+      </div>
+      <div class="step-seg" id="step-ind-2">
+        <div class="step-bar"></div>
+        <span data-i18n="step2Label">API Keys</span>
+      </div>
+      <div class="step-seg" id="step-ind-3">
+        <div class="step-bar"></div>
+        <span data-i18n="step3Label">Account</span>
+      </div>
+    </div>
+
+    <div class="section">
+      <div id="setup-notice" class="notice hidden"></div>
+
+      <!-- Step 1: Owner Password -->
+      <div id="step-1">
+        <div class="field">
+          <label class="field-label" for="owner-password" data-i18n="ownerPassword">Owner password</label>
+          <input id="owner-password" class="input" type="password" autocomplete="new-password" data-i18n-placeholder="ownerPasswordPlaceholder" placeholder="Min 10 characters" />
+          <div class="strength-track"><div id="strength-fill" class="strength-fill"></div></div>
+          <div id="strength-label" class="field-hint"></div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="owner-password-confirm" data-i18n="confirmPassword">Confirm password</label>
+          <input id="owner-password-confirm" class="input" type="password" autocomplete="new-password" data-i18n-placeholder="confirmPasswordPlaceholder" placeholder="Repeat password" />
+        </div>
+        <button type="button" id="step1-next" class="btn btn-primary btn-block" data-i18n="next">Continue</button>
+      </div>
+
+      <!-- Step 2: Global API Credentials -->
+      <div id="step-2" class="hidden">
+        <details class="guide">
+          <summary data-i18n="apiGuideSummary">Get keys from my.telegram.org</summary>
+          <ol>
+            <li data-i18n="apiGuide1">Sign in at my.telegram.org.</li>
+            <li data-i18n="apiGuide2">Open API development tools.</li>
+            <li data-i18n="apiGuide3">Copy api_id and api_hash.</li>
+          </ol>
+        </details>
+
+        <div class="field">
+          <label class="field-label" for="api-id" data-i18n="apiId">API ID</label>
+          <input id="api-id" class="input mono ltr" type="number" inputmode="numeric" data-i18n-placeholder="apiIdPlaceholder" placeholder="12345678" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="api-hash" data-i18n="apiHash">API Hash</label>
+          <input id="api-hash" class="input mono ltr" type="text" spellcheck="false" data-i18n-placeholder="apiHashPlaceholder" placeholder="32 hex chars" />
+        </div>
+
+        <div class="row mt-4">
+          <button type="button" id="step2-back" class="btn btn-secondary" data-i18n="back">Back</button>
+          <button type="button" id="step2-next" class="btn btn-primary" style="flex:1;" data-i18n="next">Continue</button>
+        </div>
+      </div>
+
+      <!-- Step 3: Link Primary Account -->
+      <div id="step-3" class="hidden">
+        <div class="field">
+          <label class="field-label" for="account-label" data-i18n="accountLabelField">Account label</label>
+          <input id="account-label" class="input" type="text" maxlength="48" data-i18n-placeholder="accountLabelPlaceholder" placeholder="Primary Account" />
+        </div>
+
+        <div class="segmented" role="tablist">
+          <button type="button" id="mode-import-btn" class="active" data-i18n="modeImport">Session string</button>
+          <button type="button" id="mode-direct-btn" data-i18n="modeDirect">Phone login</button>
+        </div>
+
+        <!-- Mode 1: Import -->
+        <div id="mode-import-panel">
+          <div class="notice notice-info mono ltr" style="font-size:12px;" data-i18n="importHint">Local helper: node scripts/generate-session.ts</div>
+          <div class="field">
+            <label class="field-label" for="auth-string" data-i18n="authStringLabel">Auth string</label>
+            <textarea id="auth-string" class="textarea ltr" spellcheck="false" data-i18n-placeholder="authStringPlaceholder" placeholder="Paste auth string"></textarea>
+          </div>
+          <div class="row mt-4">
+            <button type="button" id="step3-back-import" class="btn btn-secondary" data-i18n="back">Back</button>
+            <button type="button" id="import-finish-btn" class="btn btn-primary" style="flex:1;" data-i18n="finish">Finish Setup</button>
+          </div>
+        </div>
+
+        <!-- Mode 2: Direct -->
+        <div id="mode-direct-panel" class="hidden">
+          <div id="direct-phone-step">
+            <div class="field">
+              <label class="field-label" for="tg-phone" data-i18n="phoneLabel">Phone number</label>
+              <input id="tg-phone" class="input mono ltr" type="tel" data-i18n-placeholder="phonePlaceholder" placeholder="+14155552671" />
+            </div>
+            <div class="row mt-4">
+              <button type="button" id="step3-back-direct" class="btn btn-secondary" data-i18n="back">Back</button>
+              <button type="button" id="send-code-btn" class="btn btn-primary" style="flex:1;" data-i18n="sendCode">Send code</button>
+            </div>
+          </div>
+
+          <div id="direct-code-step" class="hidden">
+            <div class="field">
+              <label class="field-label" for="tg-code" data-i18n="codeLabel">Telegram code</label>
+              <input id="tg-code" class="input mono ltr" type="text" inputmode="numeric" style="text-align:center;" data-i18n-placeholder="codePlaceholder" placeholder="12345" />
+            </div>
+            <div class="row mt-4">
+              <button type="button" id="direct-reset-btn" class="btn btn-secondary" data-i18n="back">Back</button>
+              <button type="button" id="verify-code-btn" class="btn btn-primary" style="flex:1;" data-i18n="verifyCode">Verify &amp; link</button>
+            </div>
+          </div>
+
+          <div id="direct-2fa-step" class="hidden">
+            <div class="field">
+              <label class="field-label" for="tg-2fa" data-i18n="twoFaLabel">2FA password</label>
+              <input id="tg-2fa" class="input" type="password" autocomplete="off" data-i18n-placeholder="twoFaPlaceholder" placeholder="Cloud password" />
+            </div>
+            <button type="button" id="verify-2fa-btn" class="btn btn-primary btn-block" data-i18n="submitTwoFa">Verify 2FA</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Done -->
+      <div id="step-done" class="hidden" style="text-align:center; padding-block:14px;">
+        <span class="chip chip-ok mb-3">
+          <span class="status-dot dot-ok"></span>
+          <span data-i18n="active">Active</span>
+        </span>
+        <h2 class="section-title" data-i18n="setupSuccessTitle">Ready</h2>
+        <p class="section-meta mt-2" data-i18n="setupSuccessDesc">Setup is now locked.</p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="page-footer" data-i18n="footerNote">OTP-only relay · 777000 only</footer>
+
+  <script src="/i18n.js"></script>
+  <script src="/ui.js"></script>
+  <script src="/common.js"></script>
+  <script src="/setup.js"></script>
+</body>
+</html>

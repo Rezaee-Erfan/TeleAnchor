@@ -1,0 +1,5 @@
+# Optional: Set a strong 32+ character secret to encrypt Telegram credentials
+# outside of D1. If omitted, TeleAnchor auto-generates a 256-bit key in D1
+# on first boot for zero-config mobile deployments.
+#
+# MASTER_SECRET=replace-with-random-64-hex-chars

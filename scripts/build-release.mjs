@@ -11,6 +11,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import * as esbuild from 'esbuild';
@@ -25,10 +26,10 @@ const OUT_FILE = path.join(DIST_DIR, 'teleanchor-worker.mjs');
 const MAX_GZIP_BYTES = 2.5 * 1024 * 1024; // 2.5 MB
 
 const MIME_MAP = new Map([
-  ['.html', { contentType: 'text/html; charset=utf-8', cacheControl: 'no-cache' }],
-  ['.css', { contentType: 'text/css; charset=utf-8', cacheControl: 'public, max-age=3600' }],
-  ['.js', { contentType: 'application/javascript; charset=utf-8', cacheControl: 'public, max-age=3600' }],
-  ['.mjs', { contentType: 'application/javascript; charset=utf-8', cacheControl: 'public, max-age=3600' }],
+  ['.html', { contentType: 'text/html; charset=utf-8', cacheControl: 'no-cache, no-store, must-revalidate' }],
+  ['.css', { contentType: 'text/css; charset=utf-8', cacheControl: 'no-cache, must-revalidate' }],
+  ['.js', { contentType: 'application/javascript; charset=utf-8', cacheControl: 'no-cache, must-revalidate' }],
+  ['.mjs', { contentType: 'application/javascript; charset=utf-8', cacheControl: 'no-cache, must-revalidate' }],
   ['.json', { contentType: 'application/json; charset=utf-8', cacheControl: 'public, max-age=3600' }],
   ['.webmanifest', { contentType: 'application/manifest+json; charset=utf-8', cacheControl: 'public, max-age=3600' }],
   ['.svg', { contentType: 'image/svg+xml', cacheControl: 'public, max-age=86400' }],
@@ -66,10 +67,14 @@ async function listFilesRecursive(dir, baseDir = dir) {
 async function generateEmbeddedAssetsModule() {
   const relFiles = await listFilesRecursive(PUBLIC_DIR);
   const assets = {};
+  const assetHashes = new Map();
 
+  // First pass: process all non-HTML assets and record short content hashes for cache-busting.
   for (const relPath of relFiles) {
-    const fullPath = path.join(PUBLIC_DIR, relPath);
     const ext = path.extname(relPath).toLowerCase();
+    if (ext === '.html') continue;
+
+    const fullPath = path.join(PUBLIC_DIR, relPath);
     const meta = MIME_MAP.get(ext) ?? {
       contentType: 'application/octet-stream',
       cacheControl: 'public, max-age=3600',
@@ -93,10 +98,10 @@ async function generateEmbeddedAssetsModule() {
           minify: true,
         });
         body = result.code;
-      } else if (ext === '.html') {
-        body = minifyHtml(raw);
       }
 
+      const hash = createHash('sha256').update(body).digest('hex').slice(0, 8);
+      assetHashes.set(key, hash);
       assets[key] = {
         body,
         contentType: meta.contentType,
@@ -105,6 +110,8 @@ async function generateEmbeddedAssetsModule() {
       };
     } else {
       const buf = await fs.readFile(fullPath);
+      const hash = createHash('sha256').update(buf).digest('hex').slice(0, 8);
+      assetHashes.set(key, hash);
       assets[key] = {
         body: buf.toString('base64'),
         contentType: meta.contentType,
@@ -112,6 +119,30 @@ async function generateEmbeddedAssetsModule() {
         encoding: 'base64',
       };
     }
+  }
+
+  // Second pass: minify HTML and append `?v=<hash>` to local CSS/JS references so upgrades
+  // never pair new HTML with stale browser-cached JS/i18n/CSS.
+  for (const relPath of relFiles) {
+    const ext = path.extname(relPath).toLowerCase();
+    if (ext !== '.html') continue;
+
+    const fullPath = path.join(PUBLIC_DIR, relPath);
+    const meta = MIME_MAP.get(ext);
+    const key = `/${relPath}`;
+    const raw = await fs.readFile(fullPath, 'utf8');
+    let body = minifyHtml(raw);
+    body = body.replace(/(href|src)="(\/[^"?#]+\.(?:css|js))"/g, (match, attr, assetPath) => {
+      const hash = assetHashes.get(assetPath);
+      return hash ? `${attr}="${assetPath}?v=${hash}"` : match;
+    });
+
+    assets[key] = {
+      body,
+      contentType: meta.contentType,
+      cacheControl: meta.cacheControl,
+      encoding: 'utf8',
+    };
   }
 
   await fs.mkdir(GENERATED_DIR, { recursive: true });

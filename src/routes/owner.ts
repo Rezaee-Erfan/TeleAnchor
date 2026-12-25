@@ -501,15 +501,27 @@ ownerRoutes.delete('/accounts/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-// Scoped OTP fetch
+// Scoped OTP fetch (supports optional { force: true } for Owner cache bypass)
 ownerRoutes.post('/accounts/:id/otp', async (c) => {
   const accountId = c.req.param('id');
   const account = await getAccountById(c.env.DB, accountId);
   if (!account) {
     return c.json({ code: 'account_not_found', message: 'Account not found.' }, 404);
   }
+  let force = c.req.query('force') === '1' || c.req.query('force') === 'true';
+  if (!force) {
+    try {
+      const text = await c.req.text();
+      if (text.trim()) {
+        const body = JSON.parse(text) as Record<string, unknown>;
+        force = body.force === true;
+      }
+    } catch {
+      // ignore empty/invalid body
+    }
+  }
   try {
-    const otp = await fetchOtpWithCooldown(c.env, accountId);
+    const otp = await fetchOtpWithCooldown(c.env, accountId, { force });
     await recordAuditLog(c.env.DB, {
       actorType: 'owner',
       actorName: 'Owner',

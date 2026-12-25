@@ -273,14 +273,31 @@ export async function validateAndInspectAuthString(params: {
   }
 }
 
+export interface OtpDebugInfo {
+  source: 'live' | 'cache';
+  fetchedCount: number;
+  newestMessageId: number | null;
+  newestMessageDate: number | null;
+  matchedMessageId: number | null;
+  matchedMessageDate: number | null;
+  newerUnparsedMessageAt: number | null;
+}
+
+export interface LiveOtpResult {
+  code: string;
+  receivedAt: number;
+  ageSeconds: number;
+  debug: OtpDebugInfo;
+}
+
 /**
- * Operation 2: Fetch the latest 5-digit Telegram login OTP from peer 777000 ONLY.
+ * Operation 2: Fetch the latest 5/6-digit Telegram login OTP from peer 777000 ONLY.
  * Strictly reads only service notification messages — never accesses any user chat.
  */
 export async function fetchLatestLoginCode(
   env: Env,
   accountId: string
-): Promise<{ code: string; receivedAt: number; ageSeconds: number }> {
+): Promise<LiveOtpResult> {
   return withConnectedClient(env, accountId, async (client) => {
     const history = await client.invoke({
       _: 'messages.getHistory',
@@ -292,7 +309,7 @@ export async function fetchLatestLoginCode(
       offset_id: 0,
       offset_date: 0,
       add_offset: 0,
-      limit: 15,
+      limit: 10,
       max_id: 0,
       min_id: 0,
       hash: 0n,
@@ -306,7 +323,10 @@ export async function fetchLatestLoginCode(
     for (const msg of history.messages) {
       if (msg._ !== 'message') continue;
       if (msg.out) continue;
-      if (msg.peer_id._ !== 'peerUser' || msg.peer_id.user_id !== TELEGRAM_SERVICE_USER_ID) {
+      if (
+        msg.peer_id._ !== 'peerUser' ||
+        BigInt(msg.peer_id.user_id) !== TELEGRAM_SERVICE_USER_ID
+      ) {
         continue;
       }
       if (typeof msg.message === 'string' && msg.message.length > 0) {
@@ -321,17 +341,20 @@ export async function fetchLatestLoginCode(
         event: 'otp_scan',
         accountId,
         scanned: scan.scanned,
+        newestMessageId: scan.newestMessageId,
         newestDate: scan.newestDate,
+        matchedMessageId: scan.matchedMessageId,
         matchedDate: scan.match?.receivedAt ?? null,
         newestMatched: scan.newestMatched,
-        newestHas5Digits: scan.newestHas5Digits,
+        newestHasOtpDigits: scan.newestHasOtpDigits,
+        newerUnparsedMessageAt: scan.newerUnparsedMessageAt,
       })
     );
 
     if (!scan.match) {
       throw new TelegramServiceError(
         'no_otp_found',
-        'No recent 5-digit login code found in service notifications (777000).',
+        'No recent login code found in service notifications (777000).',
         404
       );
     }
@@ -341,6 +364,15 @@ export async function fetchLatestLoginCode(
       code: scan.match.code,
       receivedAt: scan.match.receivedAt,
       ageSeconds: Math.max(0, nowSec - scan.match.receivedAt),
+      debug: {
+        source: 'live',
+        fetchedCount: scan.scanned,
+        newestMessageId: scan.newestMessageId,
+        newestMessageDate: scan.newestDate,
+        matchedMessageId: scan.matchedMessageId,
+        matchedMessageDate: scan.match.receivedAt,
+        newerUnparsedMessageAt: scan.newerUnparsedMessageAt,
+      },
     };
   });
 }

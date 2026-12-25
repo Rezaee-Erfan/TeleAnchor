@@ -123,19 +123,21 @@
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
   }
 
-  // Signature 5-box OTP renderer
+  // Signature 5/6-box OTP renderer
   function renderOtpBoxes(containerEl, code, loading) {
     if (!containerEl) return;
     if (loading) {
+      containerEl.style.gridTemplateColumns = 'repeat(5, 1fr)';
       containerEl.innerHTML = Array.from({ length: 5 })
         .map(() => '<div class="otp-cell skeleton" aria-hidden="true"></div>')
         .join('');
       return;
     }
-    const digits = typeof code === 'string' && /^\d{5}$/.test(code) ? code.split('') : ['—', '—', '—', '—', '—'];
-    const filled = typeof code === 'string' && /^\d{5}$/.test(code);
+    const valid = typeof code === 'string' && /^\d{5,6}$/.test(code);
+    const digits = valid ? code.split('') : ['—', '—', '—', '—', '—'];
+    containerEl.style.gridTemplateColumns = `repeat(${digits.length}, 1fr)`;
     containerEl.innerHTML = digits
-      .map((d) => `<div class="otp-cell${filled ? ' filled' : ''}">${d}</div>`)
+      .map((d) => `<div class="otp-cell${valid ? ' filled' : ''}">${d}</div>`)
       .join('');
   }
 

@@ -226,6 +226,13 @@
       otpByAccount.set(acc.id, res);
       acc.sessionStatus = 'active';
       renderOtpTab();
+      if (res.debug?.newerUnparsedMessageAt) {
+        setNotice(
+          dashNotice,
+          'warn',
+          t('newerUnparsedWarning', { t: formatTimestamp(res.debug.newerUnparsedMessageAt) })
+        );
+      }
       startOwnerCooldown(res.cooldownSeconds || 15);
     } catch (err) {
       renderOtpBoxes(boxesEl, otpByAccount.get(acc.id)?.code ?? null, false);

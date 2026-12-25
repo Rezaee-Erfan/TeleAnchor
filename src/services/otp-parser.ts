@@ -2,23 +2,22 @@
  * Strict Telegram 777000 Login Code (OTP) Extractor.
  *
  * Security invariant:
- * - Only extracts 5-digit login codes from recognized Telegram login messages
+ * - Only extracts 5-digit or 6-digit login codes from recognized Telegram login messages
  *   (English, Persian, and common localized formats).
  * - Strips invisible Unicode BiDi/formatting controls (U+200B..200F, U+202A..202E,
  *   U+2060..206F, U+FEFF) that Telegram injects around digits in RTL/localized messages.
  * - Rejects non-OTP service notifications (new device alerts, 2FA/password changes,
- *   account deletion notices, privacy updates, promo messages, etc.) to prevent
- *   false positives.
+ *   account deletion notices, IP addresses, years like 2026, timestamps, 4-digit or 7+-digit numbers).
  * - Normalizes Persian (۰-۹) and Arabic-Indic (٠-٩) digits to ASCII 0-9.
  */
 
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 
-// Invisible Unicode formatting / BiDi marks Telegram wraps around numbers (especially RTL).
 const INVISIBLE_CONTROLS = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
-// Non-breaking and exotic spaces normalized to plain ASCII space.
 const SPECIAL_SPACES = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+
+const NEWER_UNPARSED_GAP_SECONDS = 5 * 60; // 5 minutes
 
 export function normalizeDigits(text: string): string {
   let out = '';
@@ -47,48 +46,45 @@ export function normalizeServiceText(rawText: string): string {
 }
 
 /**
- * High-confidence explicit login code patterns.
- * Every pattern requires an explicit login/verification code label (or standalone 5-digit body)
- * paired with a strictly standalone 5-digit number (never 4, 6, or part of a phone/IP/date/hash).
+ * High-confidence explicit login code patterns (5-digit or 6-digit codes).
  */
 const EXPLICIT_OTP_PATTERNS: readonly RegExp[] = [
-  // Standalone 5-digit message strictly from 777000
-  /^\s*(\d{5})\s*$/,
-  // English canonical: "Login code: 12345." / "Login code.\n12345" / "Login code: *12345*"
-  /\blogin\s+code\s*(?:is\s*)?[:：.\-]?\s*\*?\*?(?<!\d)(\d{5})(?!\d)\*?\*?/i,
+  // Standalone 5 or 6 digit message strictly from 777000
+  /^\s*(\d{5,6})\s*$/,
+  // English canonical: "Login code: 12345." / "Login code.\n123456" / "Login code: *12345*"
+  /\blogin\s+code\s*(?:is\s*)?[:：.\-]?\s*\*?\*?(?<!\d)(\d{5,6})(?!\d)\*?\*?/i,
   // English web/app/verification variant
-  /\b(?:your\s+)?(?:telegram\s+)?(?:web\s+|app\s+|verification\s+|sign[\s-]?in\s+)?(?:login\s+)?code\s+(?:is\s*)?[:：.\-]?\s*\*?\*?(?<!\d)(\d{5})(?!\d)/i,
-  // English alternate: "Verification code: 12345" / "Telegram code: 12345" / "Confirmation code: 12345"
-  /\b(?:verification|telegram|confirmation|sign[\s-]?in|auth(?:entication)?|security)\s+code\s*[:：.\-]?\s*\*?\*?(?<!\d)(\d{5})(?!\d)/i,
+  /\b(?:your\s+)?(?:telegram\s+)?(?:web\s+|app\s+|verification\s+|sign[\s-]?in\s+)?(?:login\s+)?code\s+(?:is\s*)?[:：.\-]?\s*\*?\*?(?<!\d)(\d{5,6})(?!\d)/i,
+  // English alternate: "Verification code: 12345" / "Telegram code: 123456"
+  /\b(?:verification|telegram|confirmation|sign[\s-]?in|auth(?:entication)?|security)\s+code\s*[:：.\-]?\s*\*?\*?(?<!\d)(\d{5,6})(?!\d)/i,
   // English reversed: "12345 is your Telegram login code"
-  /(?<!\d)(\d{5})(?!\d)\s+is\s+your\s+(?:telegram\s+)?(?:login|verification|confirmation|sign[\s-]?in)\s+code/i,
+  /(?<!\d)(\d{5,6})(?!\d)\s+is\s+your\s+(?:telegram\s+)?(?:login|verification|confirmation|sign[\s-]?in)\s+code/i,
   // English alternate: "Use code 12345 to log in"
-  /\b(?:use|enter)\s+(?:the\s+)?code\s*[:：\-]?\s*(?<!\d)(\d{5})(?!\d)\s+to\s+log\s*in/i,
+  /\b(?:use|enter)\s+(?:the\s+)?code\s*[:：\-]?\s*(?<!\d)(\d{5,6})(?!\d)\s+to\s+log\s*in/i,
   // English bare label: "Code: 12345"
-  /(?:^|\n)\s*code\s*[:：]\s*\*?\*?(?<!\d)(\d{5})(?!\d)/i,
-  // Persian canonical & variants:
-  // "کد ورود: 12345", "کد ورود شما: ۱۲۳۴۵", "کد ورود به تلگرام: ۱۲۳۴۵", "کد ورود به حساب تلگرام شما: ۱۲۳۴۵"
-  /کد\s+ورود(?:\s+به)?(?:\s+حساب)?(?:\s+(?:کاربری|تلگرام|وب|شما|موقت))*\s*(?:عبارت\s+است\s+از\s*)?[:：.\-]?\s*\*?\*?(?<!\d)(\d{5})(?!\d)/,
-  // Persian confirmation/verification variants: "کد تایید: 12345", "کد تأیید ورود به تلگرام: ۱۲۳۴۵"
-  /کد\s+(?:تایید|تأیید|فعال[\u200c\s]?سازی)(?:\s+(?:ورود|به|حساب|کاربری|تلگرام|شما))*\s*[:：.\-]?\s*\*?\*?(?<!\d)(\d{5})(?!\d)/,
+  /(?:^|\n)\s*code\s*[:：]\s*\*?\*?(?<!\d)(\d{5,6})(?!\d)/i,
+  // Persian canonical & variants
+  /کد\s+ورود(?:\s+به)?(?:\s+حساب)?(?:\s+(?:کاربری|تلگرام|وب|شما|موقت))*\s*(?:عبارت\s+است\s+از\s*)?[:：.\-]?\s*\*?\*?(?<!\d)(\d{5,6})(?!\d)/,
+  // Persian confirmation/verification variants
+  /کد\s+(?:تایید|تأیید|فعال[\u200c\s]?سازی)(?:\s+(?:ورود|به|حساب|کاربری|تلگرام|شما))*\s*[:：.\-]?\s*\*?\*?(?<!\d)(\d{5,6})(?!\d)/,
   // Persian "رمز ورود: 12345"
-  /رمز\s+ورود(?:\s+(?:تلگرام|شما|موقت))?\s*[:：.\-]?\s*(?<!\d)(\d{5})(?!\d)/,
-  // Russian canonical: "Код для входа в Telegram: 12345" / "Код входа: 12345"
-  /код(?:\s+для)?\s+входа(?:\s+в\s+telegram)?\s*[:：.\-]?\s*(?<!\d)(\d{5})(?!\d)/i,
-  // Arabic canonical: "رمز الدخول: 12345" / "رمز تسجيل الدخول: 12345"
-  /رمز\s+(?:تسجيل\s+)?الدخول\s*[:：.\-]?\s*(?<!\d)(\d{5})(?!\d)/,
-  // Spanish: "Código de inicio de sesión: 12345"
-  /c[oó]digo\s+de\s+inicio\s+de\s+sesi[oó]n\s*[:：.\-]?\s*(?<!\d)(\d{5})(?!\d)/i,
-  // Turkish: "Giriş kodu: 12345"
-  /giri[sş]\s+kodu\s*[:：.\-]?\s*(?<!\d)(\d{5})(?!\d)/i,
-  // German: "Login-Code: 12345" / "Anmeldecode: 12345"
-  /(?:login[\s-]?code|anmeldecode)\s*[:：.\-]?\s*(?<!\d)(\d{5})(?!\d)/i,
-  // French: "Code de connexion : 12345"
-  /code\s+de\s+connexion\s*[:：.\-]?\s*(?<!\d)(\d{5})(?!\d)/i,
+  /رمز\s+ورود(?:\s+(?:تلگرام|شما|موقت))?\s*[:：.\-]?\s*(?<!\d)(\d{5,6})(?!\d)/,
+  // Russian canonical
+  /код(?:\s+для)?\s+входа(?:\s+в\s+telegram)?\s*[:：.\-]?\s*(?<!\d)(\d{5,6})(?!\d)/i,
+  // Arabic canonical
+  /رمز\s+(?:تسجيل\s+)?الدخول\s*[:：.\-]?\s*(?<!\d)(\d{5,6})(?!\d)/,
+  // Spanish
+  /c[oó]digo\s+de\s+inicio\s+de\s+sesi[oó]n\s*[:：.\-]?\s*(?<!\d)(\d{5,6})(?!\d)/i,
+  // Turkish
+  /giri[sş]\s+kodu\s*[:：.\-]?\s*(?<!\d)(\d{5,6})(?!\d)/i,
+  // German
+  /(?:login[\s-]?code|anmeldecode)\s*[:：.\-]?\s*(?<!\d)(\d{5,6})(?!\d)/i,
+  // French
+  /code\s+de\s+connexion\s*[:：.\-]?\s*(?<!\d)(\d{5,6})(?!\d)/i,
 ];
 
 /**
- * Extract a 5-digit Telegram login OTP from a single service message text.
+ * Extract a 5-digit or 6-digit Telegram login OTP from a single service message text.
  * Returns null if the message does not contain a genuine Telegram login code.
  */
 export function extractTelegramOtp(rawText: string | null | undefined): string | null {
@@ -100,7 +96,7 @@ export function extractTelegramOtp(rawText: string | null | undefined): string |
 
   for (const pattern of EXPLICIT_OTP_PATTERNS) {
     const match = pattern.exec(normalized);
-    if (match && match[1] && /^\d{5}$/.test(match[1])) {
+    if (match && match[1] && /^\d{5,6}$/.test(match[1])) {
       return match[1];
     }
   }
@@ -118,19 +114,24 @@ export interface ServiceMessageCandidate {
 export interface ParsedOtpMatch {
   code: string;
   receivedAt: number;
+  messageId: number | null;
 }
 
 export interface OtpScanResult {
   match: ParsedOtpMatch | null;
   scanned: number;
+  newestMessageId: number | null;
   newestDate: number | null;
+  matchedMessageId: number | null;
   newestMatched: boolean;
-  newestHas5Digits: boolean;
+  newestHasOtpDigits: boolean;
+  newerUnparsedMessageAt: number | null;
 }
 
 /**
- * Scan service messages strictly from newest to oldest (by timestamp, tie-broken by message ID)
- * and return the newest valid 5-digit login code plus zero-PII diagnostic metadata.
+ * Sort service messages strictly newest-first by (date DESC, id DESC),
+ * return immediately on the first valid OTP match, and flag if a newer
+ * message exists in 777000 (>5m newer than matched OTP) that failed to parse.
  */
 export function scanLatestOtpFromMessages(
   messages: readonly ServiceMessageCandidate[]
@@ -141,22 +142,34 @@ export function scanLatestOtpFromMessages(
   });
 
   const newest = sorted[0] ?? null;
+  const newestDate = newest ? Math.floor(newest.date) : null;
+  const newestMessageId = newest?.id ?? null;
   const newestNormalized = newest?.text ? normalizeServiceText(newest.text) : '';
-  const newestHas5Digits = /(?<!\d)\d{5}(?!\d)/.test(newestNormalized);
+  const newestHasOtpDigits = /(?<!\d)\d{5,6}(?!\d)/.test(newestNormalized);
 
   for (let i = 0; i < sorted.length; i++) {
     const msg = sorted[i];
     const code = extractTelegramOtp(msg.text);
     if (code) {
+      const receivedAt = Math.floor(msg.date);
+      const newerUnparsedMessageAt =
+        newestDate !== null && newestDate - receivedAt > NEWER_UNPARSED_GAP_SECONDS
+          ? newestDate
+          : null;
+
       return {
         match: {
           code,
-          receivedAt: Math.floor(msg.date),
+          receivedAt,
+          messageId: msg.id ?? null,
         },
         scanned: sorted.length,
-        newestDate: newest ? Math.floor(newest.date) : null,
+        newestMessageId,
+        newestDate,
+        matchedMessageId: msg.id ?? null,
         newestMatched: i === 0,
-        newestHas5Digits,
+        newestHasOtpDigits,
+        newerUnparsedMessageAt,
       };
     }
   }
@@ -164,14 +177,17 @@ export function scanLatestOtpFromMessages(
   return {
     match: null,
     scanned: sorted.length,
-    newestDate: newest ? Math.floor(newest.date) : null,
+    newestMessageId,
+    newestDate,
+    matchedMessageId: null,
     newestMatched: false,
-    newestHas5Digits,
+    newestHasOtpDigits,
+    newerUnparsedMessageAt: newestDate,
   };
 }
 
 /**
- * Find the most recent valid 5-digit Telegram login code across service messages.
+ * Find the most recent valid Telegram login code across service messages.
  */
 export function findLatestOtpFromMessages(
   messages: readonly ServiceMessageCandidate[]

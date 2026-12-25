@@ -3,5 +3,6 @@ node_modules/
 .build/
 .dev.vars
 dist/
+src/generated/
 *.log
 .DS_Store

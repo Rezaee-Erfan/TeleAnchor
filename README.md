@@ -4,6 +4,8 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Rezaee-Erfan/TeleAnchor)
 
+**Fastest mobile install (no GitHub fork needed):** Open the [TeleAnchor Installer](https://teleanchor-installer.rezaee-e2002.workers.dev/) to deploy the single-file release straight into your Cloudflare account.
+
 TeleAnchor keeps one or more Telegram MTProto sessions securely inside your own Cloudflare account (D1 + Web Crypto `AES-256-GCM`) and exposes **strictly 5-digit login codes** from Telegram Service Notifications (`777000`) — zero chats, zero media, zero messages.
 
 ---
@@ -21,7 +23,7 @@ TeleAnchor keeps one or more Telegram MTProto sessions securely inside your own 
 
 ## Mobile Quick Start
 
-1. Tap **Deploy to Cloudflare** above and approve repository creation & D1 provisioning.
+1. Deploy using the [TeleAnchor Installer](https://teleanchor-installer.rezaee-e2002.workers.dev/) (recommended, no GitHub fork required) or tap **Deploy to Cloudflare** above and approve repository creation & D1 provisioning.
 2. Open your deployed `https://<your-worker>.workers.dev` URL.
 3. Complete the 3-step Setup Wizard:
    - Set an Owner password (10+ characters).
@@ -92,7 +94,19 @@ npm install
 npm run typecheck      # tsc --noEmit
 npm test               # node --test tests/*.test.ts
 npm run build          # tsc --noEmit && wrangler deploy --dry-run
+npm run build:release  # Single-file dist/teleanchor-worker.mjs with inlined UI
 npm run dev            # Local Workers dev server
+```
+
+---
+
+## Releasing a New Version
+
+Tag a semantic version and push it to trigger `.github/workflows/release.yml`, which builds, verifies, checksums, and attaches `teleanchor-worker.mjs` and `teleanchor-worker.mjs.sha256` to the GitHub Release. The [TeleAnchor Installer](https://teleanchor-installer.rezaee-e2002.workers.dev/) pulls `teleanchor-worker.mjs` directly from the latest GitHub Release.
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 ---

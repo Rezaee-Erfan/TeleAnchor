@@ -13,6 +13,7 @@ import {
   purgeExpiredTempState,
   recordAuditLog,
 } from './services/db.ts';
+import { serveEmbeddedAsset } from './services/embedded-assets.ts';
 import { purgeExpiredRateLimits } from './services/rate-limit.ts';
 import { mapTelegramError, pingSession } from './services/telegram.ts';
 
@@ -39,9 +40,12 @@ app.all('/api/*', (c) => {
 });
 
 async function serveAsset(env: Env, request: Request, assetPath: string): Promise<Response> {
-  const url = new URL(request.url);
-  url.pathname = assetPath;
-  return env.ASSETS.fetch(new Request(url.toString(), request));
+  if (env.ASSETS) {
+    const url = new URL(request.url);
+    url.pathname = assetPath;
+    return env.ASSETS.fetch(new Request(url.toString(), request));
+  }
+  return serveEmbeddedAsset(assetPath, request) ?? new Response('Not Found', { status: 404 });
 }
 
 app.get('*', async (c) => {
@@ -56,7 +60,10 @@ app.get('*', async (c) => {
     path.endsWith('.ico') ||
     path.endsWith('.webmanifest')
   ) {
-    return c.env.ASSETS.fetch(c.req.raw);
+    if (c.env.ASSETS) {
+      return c.env.ASSETS.fetch(c.req.raw);
+    }
+    return serveEmbeddedAsset(path, c.req.raw) ?? c.text('Not Found', 404);
   }
 
   if (!initialized) {

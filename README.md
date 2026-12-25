@@ -29,9 +29,9 @@ TeleAnchor keeps one or more Telegram MTProto sessions securely inside your own 
    - Set an Owner password (10+ characters).
    - Enter your global `API_ID` and `API_HASH` from `my.telegram.org`.
    - Link your primary account using either a local session string (`node scripts/generate-session.ts`) or direct phone login.
-4. Setup is permanently locked (`403`) once finished.
-   - **`/`** (or `/portal`) — Minimal Member OTP Portal
-   - **`/owner`** — Owner Dashboard (`OTP`, `Accounts`, `Team`, `Logs`, `Settings`)
+4. Setup is permanently locked (`403`) once finished. Open `/` and enter either:
+   - Your **Owner password** → opens the Owner Dashboard (`OTP`, `Accounts`, `Team`, `Logs`, `Settings`)
+   - A **Member access key** (`OTP-XXXX-XXXX-XXXX`) → opens the minimal OTP Portal
 
 ---
 

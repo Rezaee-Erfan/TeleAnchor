@@ -4,6 +4,7 @@
  * Security invariant:
  * - Only extracts 5-digit or 6-digit login codes from recognized Telegram login messages
  *   (English, Persian, and common localized formats).
+ * - Prioritizes explicit login-code keyword context before standalone-digit fallback.
  * - Strips invisible Unicode BiDi/formatting controls (U+200B..200F, U+202A..202E,
  *   U+2060..206F, U+FEFF) that Telegram injects around digits in RTL/localized messages.
  * - Rejects non-OTP service notifications (new device alerts, 2FA/password changes,
@@ -18,6 +19,8 @@ const INVISIBLE_CONTROLS = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 const SPECIAL_SPACES = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
 
 const NEWER_UNPARSED_GAP_SECONDS = 5 * 60; // 5 minutes
+
+export type OtpMatchRule = 'keyword_match' | 'standalone_digits';
 
 export function normalizeDigits(text: string): string {
   let out = '';
@@ -46,12 +49,11 @@ export function normalizeServiceText(rawText: string): string {
 }
 
 /**
- * High-confidence explicit login code patterns (5-digit or 6-digit codes).
+ * High-confidence explicit login code keyword patterns (5-digit or 6-digit codes).
+ * Checked BEFORE the standalone-digits fallback.
  */
-const EXPLICIT_OTP_PATTERNS: readonly RegExp[] = [
-  // Standalone 5 or 6 digit message strictly from 777000
-  /^\s*(\d{5,6})\s*$/,
-  // English canonical: "Login code: 12345." / "Login code.\n123456" / "Login code: *12345*"
+const KEYWORD_OTP_PATTERNS: readonly RegExp[] = [
+  // English canonical: "Login code: 753230." / "Login code.\n12345" / "Login code: *12345*"
   /\blogin\s+code\s*(?:is\s*)?[:：.\-]?\s*\*?\*?(?<!\d)(\d{5,6})(?!\d)\*?\*?/i,
   // English web/app/verification variant
   /\b(?:your\s+)?(?:telegram\s+)?(?:web\s+|app\s+|verification\s+|sign[\s-]?in\s+)?(?:login\s+)?code\s+(?:is\s*)?[:：.\-]?\s*\*?\*?(?<!\d)(\d{5,6})(?!\d)/i,
@@ -83,25 +85,49 @@ const EXPLICIT_OTP_PATTERNS: readonly RegExp[] = [
   /code\s+de\s+connexion\s*[:：.\-]?\s*(?<!\d)(\d{5,6})(?!\d)/i,
 ];
 
-/**
- * Extract a 5-digit or 6-digit Telegram login OTP from a single service message text.
- * Returns null if the message does not contain a genuine Telegram login code.
- */
-export function extractTelegramOtp(rawText: string | null | undefined): string | null {
+const STANDALONE_OTP_PATTERN = /^\s*(\d{5,6})\s*$/;
+
+export interface ExtractedOtp {
+  code: string;
+  rule: OtpMatchRule;
+  textLength: number;
+}
+
+export function extractTelegramOtpWithMeta(rawText: string | null | undefined): ExtractedOtp | null {
   if (!rawText || typeof rawText !== 'string') return null;
   if (rawText.trim().length === 0 || rawText.length > 4096) return null;
 
   const normalized = normalizeServiceText(rawText);
   if (!normalized) return null;
 
-  for (const pattern of EXPLICIT_OTP_PATTERNS) {
+  for (const pattern of KEYWORD_OTP_PATTERNS) {
     const match = pattern.exec(normalized);
     if (match && match[1] && /^\d{5,6}$/.test(match[1])) {
-      return match[1];
+      return {
+        code: match[1],
+        rule: 'keyword_match',
+        textLength: rawText.length,
+      };
     }
   }
 
+  const standalone = STANDALONE_OTP_PATTERN.exec(normalized);
+  if (standalone && standalone[1] && /^\d{5,6}$/.test(standalone[1])) {
+    return {
+      code: standalone[1],
+      rule: 'standalone_digits',
+      textLength: rawText.length,
+    };
+  }
+
   return null;
+}
+
+/**
+ * Extract a 5-digit or 6-digit Telegram login OTP from a single service message text.
+ */
+export function extractTelegramOtp(rawText: string | null | undefined): string | null {
+  return extractTelegramOtpWithMeta(rawText)?.code ?? null;
 }
 
 export interface ServiceMessageCandidate {
@@ -109,6 +135,8 @@ export interface ServiceMessageCandidate {
   text: string | null | undefined;
   /** Unix timestamp in seconds */
   date: number;
+  /** Sender/peer ID verified upstream as 777000 */
+  fromId?: string | null;
 }
 
 export interface ParsedOtpMatch {
@@ -123,6 +151,9 @@ export interface OtpScanResult {
   newestMessageId: number | null;
   newestDate: number | null;
   matchedMessageId: number | null;
+  matchedByRule: OtpMatchRule | null;
+  matchedTextLength: number | null;
+  matchedFromId: string | null;
   newestMatched: boolean;
   newestHasOtpDigits: boolean;
   newerUnparsedMessageAt: number | null;
@@ -149,8 +180,8 @@ export function scanLatestOtpFromMessages(
 
   for (let i = 0; i < sorted.length; i++) {
     const msg = sorted[i];
-    const code = extractTelegramOtp(msg.text);
-    if (code) {
+    const extracted = extractTelegramOtpWithMeta(msg.text);
+    if (extracted) {
       const receivedAt = Math.floor(msg.date);
       const newerUnparsedMessageAt =
         newestDate !== null && newestDate - receivedAt > NEWER_UNPARSED_GAP_SECONDS
@@ -159,7 +190,7 @@ export function scanLatestOtpFromMessages(
 
       return {
         match: {
-          code,
+          code: extracted.code,
           receivedAt,
           messageId: msg.id ?? null,
         },
@@ -167,6 +198,9 @@ export function scanLatestOtpFromMessages(
         newestMessageId,
         newestDate,
         matchedMessageId: msg.id ?? null,
+        matchedByRule: extracted.rule,
+        matchedTextLength: extracted.textLength,
+        matchedFromId: msg.fromId ?? null,
         newestMatched: i === 0,
         newestHasOtpDigits,
         newerUnparsedMessageAt,
@@ -180,15 +214,15 @@ export function scanLatestOtpFromMessages(
     newestMessageId,
     newestDate,
     matchedMessageId: null,
+    matchedByRule: null,
+    matchedTextLength: null,
+    matchedFromId: null,
     newestMatched: false,
     newestHasOtpDigits,
     newerUnparsedMessageAt: newestDate,
   };
 }
 
-/**
- * Find the most recent valid Telegram login code across service messages.
- */
 export function findLatestOtpFromMessages(
   messages: readonly ServiceMessageCandidate[]
 ): ParsedOtpMatch | null {

@@ -3,12 +3,13 @@
   const { api, formatRelativeAge, formatCountdown, setNotice, escapeHtml } = window.TA;
   const { icon, initThemeToggle, setButtonLoading, setFieldError, renderOtpBoxes, copyWithMorph } = window.TA_UI;
 
-  const loginView = document.getElementById('login-view');
-  const otpView = document.getElementById('otp-view');
+  const loginScreen = document.getElementById('login-screen');
+  const memberView = document.getElementById('member-view');
+  const ownerDashboard = document.getElementById('owner-dashboard');
   const logoutBtn = document.getElementById('logout-btn');
   const loginForm = document.getElementById('login-form');
   const loginSubmit = document.getElementById('login-submit');
-  const accessKeyInput = document.getElementById('access-key-input');
+  const credentialInput = document.getElementById('credential-input');
   const loginError = document.getElementById('login-error');
 
   const switcherEl = document.getElementById('member-account-switcher');
@@ -145,20 +146,32 @@
     cooldownTimer = setInterval(tick, 1000);
   }
 
-  function showPortal(data) {
+  function showMemberPortal(data) {
     member = data.member;
     accounts = data.accounts || [];
     if (!selectedAccountId || !accounts.some((a) => a.id === selectedAccountId)) {
       selectedAccountId = accounts[0]?.id ?? null;
     }
-    loginView.classList.add('hidden');
-    otpView.classList.remove('hidden');
+    loginScreen.classList.add('hidden');
+    ownerDashboard.classList.add('hidden');
+    memberView.classList.remove('hidden');
     logoutBtn.classList.remove('hidden');
-    setFieldError(accessKeyInput, loginError, '');
+    setFieldError(credentialInput, loginError, '');
     renderSwitcher();
     renderHeaderAndOtp();
     clearInterval(ageTimer);
     ageTimer = setInterval(renderOtpAge, 1000);
+  }
+
+  function showOwnerView() {
+    loginScreen.classList.add('hidden');
+    memberView.classList.add('hidden');
+    ownerDashboard.classList.remove('hidden');
+    logoutBtn.classList.remove('hidden');
+    setFieldError(credentialInput, loginError, '');
+    if (typeof window.TA_OWNER_BOOT === 'function') {
+      window.TA_OWNER_BOOT();
+    }
   }
 
   function showLogin() {
@@ -168,23 +181,30 @@
     otpByAccount.clear();
     clearInterval(cooldownTimer);
     clearInterval(ageTimer);
-    otpView.classList.add('hidden');
+    memberView.classList.add('hidden');
+    ownerDashboard.classList.add('hidden');
     logoutBtn.classList.add('hidden');
-    loginView.classList.remove('hidden');
+    loginScreen.classList.remove('hidden');
   }
 
-  async function doLogin(accessKey) {
-    setFieldError(accessKeyInput, loginError, '');
+  window.TA_SHOW_LOGIN = showLogin;
+
+  async function doLogin(credential) {
+    setFieldError(credentialInput, loginError, '');
     setButtonLoading(loginSubmit, true, t('signInBtn'));
     try {
-      const res = await api('/api/member/login', {
+      const res = await api('/api/auth/login', {
         method: 'POST',
-        body: { accessKey },
+        body: { credential },
       });
-      accessKeyInput.value = '';
-      showPortal(res);
+      credentialInput.value = '';
+      if (res.role === 'owner') {
+        showOwnerView();
+      } else {
+        showMemberPortal(res);
+      }
     } catch (err) {
-      setFieldError(accessKeyInput, loginError, err.message);
+      setFieldError(credentialInput, loginError, err.message);
     } finally {
       setButtonLoading(loginSubmit, false);
     }
@@ -192,9 +212,9 @@
 
   loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const key = accessKeyInput.value.trim();
-    if (!key) return;
-    await doLogin(key);
+    const val = credentialInput.value;
+    if (!val.trim()) return;
+    await doLogin(val);
   });
 
   fetchBtn.addEventListener('click', async () => {
@@ -219,7 +239,7 @@
       renderOtpBoxes(otpBoxes, otpByAccount.get(acc.id)?.code ?? null, false);
       if (err.status === 401) {
         showLogin();
-        setFieldError(accessKeyInput, loginError, err.message);
+        setFieldError(credentialInput, loginError, err.message);
         return;
       }
       if (err.data?.code === 'session_expired') {
@@ -243,7 +263,7 @@
 
   logoutBtn.addEventListener('click', async () => {
     try {
-      await api('/api/member/logout', { method: 'POST' });
+      await api('/api/auth/logout', { method: 'POST' });
     } catch {
       // ignore
     }
@@ -259,19 +279,24 @@
     initThemeToggle();
     window.TA_I18N.init();
 
+    // Auto-login for shareable member links `#key=...` (never hits server logs)
     const hash = window.location.hash || '';
     const match = hash.match(/key=([^&]+)/i);
     let hashKey = '';
     if (match && match[1]) {
       hashKey = decodeURIComponent(match[1]).trim();
-      accessKeyInput.value = hashKey;
+      credentialInput.value = hashKey;
       history.replaceState(null, '', window.location.pathname + window.location.search);
     }
 
     try {
-      const me = await api('/api/member/me');
-      if (me && me.member) {
-        showPortal(me);
+      const me = await api('/api/auth/me');
+      if (me?.role === 'owner') {
+        showOwnerView();
+        return;
+      }
+      if (me?.role === 'member' && me.member) {
+        showMemberPortal(me);
         return;
       }
     } catch {

@@ -84,11 +84,15 @@ export async function fetchOtpWithCooldown(
         accountLabel: account.label,
         debug: {
           source: 'cache',
+          resolvedChatId: '777000',
+          linkedUserId: account.user_id || null,
           fetchedCount: 0,
           newestMessageId: null,
           newestMessageDate: null,
           matchedMessageId: null,
           matchedMessageDate: receivedAtSec,
+          matchedByRule: null,
+          textLength: null,
           newerUnparsedMessageAt: null,
         },
       };

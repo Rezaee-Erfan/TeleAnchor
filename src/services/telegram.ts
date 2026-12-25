@@ -275,11 +275,15 @@ export async function validateAndInspectAuthString(params: {
 
 export interface OtpDebugInfo {
   source: 'live' | 'cache';
+  resolvedChatId: string | null;
+  linkedUserId: string | null;
   fetchedCount: number;
   newestMessageId: number | null;
   newestMessageDate: number | null;
   matchedMessageId: number | null;
   matchedMessageDate: number | null;
+  matchedByRule: string | null;
+  textLength: number | null;
   newerUnparsedMessageAt: number | null;
 }
 
@@ -299,6 +303,9 @@ export async function fetchLatestLoginCode(
   accountId: string
 ): Promise<LiveOtpResult> {
   return withConnectedClient(env, accountId, async (client) => {
+    const account = await getAccountById(env.DB, accountId);
+    const linkedUserId = account?.user_id || null;
+
     const history = await client.invoke({
       _: 'messages.getHistory',
       peer: {
@@ -319,18 +326,31 @@ export async function fetchLatestLoginCode(
       throw new TelegramServiceError('no_otp_found', 'No login code found.', 404);
     }
 
-    const candidates: Array<{ id: number; text: string; date: number }> = [];
+    const candidates: Array<{ id: number; text: string; date: number; fromId: string | null }> = [];
     for (const msg of history.messages) {
       if (msg._ !== 'message') continue;
       if (msg.out) continue;
+      // Strict peer assertion: accept ONLY incoming messages in chat 777000
       if (
         msg.peer_id._ !== 'peerUser' ||
         BigInt(msg.peer_id.user_id) !== TELEGRAM_SERVICE_USER_ID
       ) {
         continue;
       }
+      // If from_id is populated, strictly assert sender is ALSO 777000
+      let fromId: string | null = null;
+      if (msg.from_id) {
+        if (
+          msg.from_id._ !== 'peerUser' ||
+          BigInt(msg.from_id.user_id) !== TELEGRAM_SERVICE_USER_ID
+        ) {
+          continue;
+        }
+        fromId = '777000';
+      }
+      // Plain text message ONLY — never stringify message objects, entities, or metadata
       if (typeof msg.message === 'string' && msg.message.length > 0) {
-        candidates.push({ id: msg.id, text: msg.message, date: msg.date });
+        candidates.push({ id: msg.id, text: msg.message, date: msg.date, fromId });
       }
     }
 
@@ -340,11 +360,15 @@ export async function fetchLatestLoginCode(
       JSON.stringify({
         event: 'otp_scan',
         accountId,
+        linkedUserId,
+        resolvedChatId: '777000',
         scanned: scan.scanned,
         newestMessageId: scan.newestMessageId,
         newestDate: scan.newestDate,
         matchedMessageId: scan.matchedMessageId,
         matchedDate: scan.match?.receivedAt ?? null,
+        matchedByRule: scan.matchedByRule,
+        textLength: scan.matchedTextLength,
         newestMatched: scan.newestMatched,
         newestHasOtpDigits: scan.newestHasOtpDigits,
         newerUnparsedMessageAt: scan.newerUnparsedMessageAt,
@@ -366,11 +390,15 @@ export async function fetchLatestLoginCode(
       ageSeconds: Math.max(0, nowSec - scan.match.receivedAt),
       debug: {
         source: 'live',
+        resolvedChatId: '777000',
+        linkedUserId,
         fetchedCount: scan.scanned,
         newestMessageId: scan.newestMessageId,
         newestMessageDate: scan.newestDate,
         matchedMessageId: scan.matchedMessageId,
         matchedMessageDate: scan.match.receivedAt,
+        matchedByRule: scan.matchedByRule,
+        textLength: scan.matchedTextLength,
         newerUnparsedMessageAt: scan.newerUnparsedMessageAt,
       },
     };

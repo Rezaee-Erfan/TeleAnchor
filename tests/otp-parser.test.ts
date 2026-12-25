@@ -135,6 +135,18 @@ describe('Telegram 777000 OTP parser', () => {
     assert.equal(extractTelegramOtp('  192834  '), '192834');
   });
 
+  it('extracts the exact real Telegram 777000 login message (753230) and reports keyword_match rule', () => {
+    const exactMessage =
+      "Login code: 753230. Do not give this code to anyone, even if they say they are from Telegram!\n\n❗️This code can be used to log in to your Telegram account. We never ask it for anything else.\n\nIf you didn't request this code by trying to log in on another device, simply ignore this message.";
+    const scan = scanLatestOtpFromMessages([
+      { id: 225552, text: exactMessage, date: 1798231692, fromId: '777000' },
+    ]);
+    assert.deepEqual(scan.match, { code: '753230', receivedAt: 1798231692, messageId: 225552 });
+    assert.equal(scan.matchedByRule, 'keyword_match');
+    assert.equal(scan.matchedTextLength, exactMessage.length);
+    assert.equal(scan.matchedFromId, '777000');
+  });
+
   it('breaks same-second ties by id and sets newerUnparsedMessageAt when falling back >5m', () => {
     const scan = scanLatestOtpFromMessages([
       { id: 10, text: 'Login code: 11111.', date: 1700000300 },

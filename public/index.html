@@ -32,72 +32,386 @@
     </div>
   </header>
 
-  <main class="center-wrap">
+  <!-- Unified Single-Page Login (Password = Owner, Access Key = Member) -->
+  <main id="login-screen" class="center-wrap">
     <div class="page-narrow" style="width:100%;">
-      <!-- Login View -->
-      <section id="login-view" class="section">
-        <h1 class="section-title mb-3" style="font-size:18px;" data-i18n="portalTitle">Login Code</h1>
+      <section class="section">
+        <h1 class="section-title mb-3" style="font-size:18px;" data-i18n="appName">TeleAnchor</h1>
         <form id="login-form" autocomplete="off">
           <div class="field">
-            <label class="field-label" for="access-key-input" data-i18n="accessKeyLabel">Access key</label>
+            <label class="field-label" for="credential-input" data-i18n="credentialLabel">Password or access key</label>
             <input
-              id="access-key-input"
-              type="text"
-              class="input mono ltr"
-              spellcheck="false"
-              autocapitalize="characters"
+              id="credential-input"
+              type="password"
+              class="input ltr"
+              autocomplete="current-password"
               required
-              data-i18n-placeholder="accessKeyPlaceholder"
-              placeholder="OTP-XXXX-XXXX-XXXX"
-              style="text-align:center;"
+              data-i18n-placeholder="credentialPlaceholder"
+              placeholder="Enter password or OTP-XXXX-XXXX-XXXX"
             />
             <div id="login-error" class="field-error hidden"></div>
           </div>
           <button type="submit" id="login-submit" class="btn btn-primary btn-block" data-i18n="signInBtn">Sign in</button>
         </form>
       </section>
-
-      <!-- Authenticated OTP View -->
-      <section id="otp-view" class="hidden">
-        <!-- Progressive multi-account switcher (hidden if <= 1 account) -->
-        <div id="member-account-switcher" class="account-switcher hidden" role="tablist"></div>
-
-        <div class="section">
-          <div class="row-between">
-            <div>
-              <div id="member-name" style="font-weight:700; font-size:15.5px;"></div>
-              <div id="member-meta" class="section-meta" style="margin-top:2px;"></div>
-            </div>
-            <span id="account-status-chip" class="chip chip-ok">
-              <span class="status-dot dot-ok"></span>
-              <span id="account-status-text" data-i18n="active">Active</span>
-            </span>
-          </div>
-
-          <div id="otp-notice" class="notice hidden mt-3" style="margin-bottom:0;"></div>
-
-          <div id="otp-boxes" class="otp-grid" aria-live="polite"></div>
-
-          <div id="otp-progress-wrap" class="otp-progress hidden">
-            <div id="otp-progress-bar" class="otp-progress-bar" style="width:0%;"></div>
-          </div>
-
-          <div class="otp-meta-row">
-            <span id="otp-age-text"></span>
-            <button type="button" id="copy-otp-btn" class="btn btn-secondary btn-sm hidden"></button>
-          </div>
-
-          <button type="button" id="fetch-otp-btn" class="btn btn-primary btn-block" data-i18n="getCodeBtn">Get code</button>
-        </div>
-      </section>
     </div>
   </main>
+
+  <!-- Member OTP View -->
+  <main id="member-view" class="center-wrap hidden">
+    <div class="page-narrow" style="width:100%;">
+      <div id="member-account-switcher" class="account-switcher hidden" role="tablist"></div>
+
+      <div class="section">
+        <div class="row-between">
+          <div>
+            <div id="member-name" style="font-weight:700; font-size:15.5px;"></div>
+            <div id="member-meta" class="section-meta" style="margin-top:2px;"></div>
+          </div>
+          <span id="account-status-chip" class="chip chip-ok">
+            <span class="status-dot dot-ok"></span>
+            <span id="account-status-text" data-i18n="active">Active</span>
+          </span>
+        </div>
+
+        <div id="otp-notice" class="notice hidden mt-3" style="margin-bottom:0;"></div>
+
+        <div id="otp-boxes" class="otp-grid" aria-live="polite"></div>
+
+        <div id="otp-progress-wrap" class="otp-progress hidden">
+          <div id="otp-progress-bar" class="otp-progress-bar" style="width:0%;"></div>
+        </div>
+
+        <div class="otp-meta-row">
+          <span id="otp-age-text"></span>
+          <button type="button" id="copy-otp-btn" class="btn btn-secondary btn-sm hidden"></button>
+        </div>
+
+        <button type="button" id="fetch-otp-btn" class="btn btn-primary btn-block" data-i18n="getCodeBtn">Get code</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Owner Dashboard (shown only when authenticated as Owner) -->
+  <main id="owner-dashboard" class="page hidden">
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="otp" data-i18n="tabOtp">OTP</button>
+      <button type="button" class="tab-btn" data-tab="accounts" data-i18n="tabAccounts">Accounts</button>
+      <button type="button" class="tab-btn" data-tab="team" data-i18n="tabTeam">Team</button>
+      <button type="button" class="tab-btn" data-tab="logs" data-i18n="tabLogs">Logs</button>
+      <button type="button" class="tab-btn" data-tab="settings" data-i18n="tabSettings">Settings</button>
+    </nav>
+
+    <div id="dash-notice" class="notice hidden"></div>
+
+    <!-- OTP TAB -->
+    <section id="tab-otp">
+      <div id="owner-account-switcher" class="account-switcher hidden" role="tablist"></div>
+
+      <div class="section">
+        <div class="row-between">
+          <div>
+            <div id="otp-account-title" style="font-weight:700; font-size:15.5px;">—</div>
+            <div id="otp-account-meta" class="section-meta mono ltr" style="margin-top:2px;"></div>
+          </div>
+          <span id="otp-status-chip" class="chip chip-ok">
+            <span class="status-dot dot-ok"></span>
+            <span data-i18n="active">Active</span>
+          </span>
+        </div>
+
+        <div id="owner-otp-boxes" class="otp-grid" aria-live="polite"></div>
+
+        <div id="owner-otp-progress" class="otp-progress hidden">
+          <div id="owner-otp-progress-bar" class="otp-progress-bar" style="width:0%;"></div>
+        </div>
+
+        <div class="otp-meta-row">
+          <span id="owner-otp-age"></span>
+          <button type="button" id="owner-copy-otp-btn" class="btn btn-secondary btn-sm hidden"></button>
+        </div>
+
+        <button type="button" id="owner-fetch-otp-btn" class="btn btn-primary btn-block" data-i18n="getCodeBtn">Get code</button>
+      </div>
+    </section>
+
+    <!-- ACCOUNTS TAB -->
+    <section id="tab-accounts" class="hidden">
+      <div class="row-between mb-3">
+        <h2 class="section-title" data-i18n="tabAccounts">Accounts</h2>
+        <button type="button" id="open-add-account-btn" class="btn btn-primary btn-sm"></button>
+      </div>
+      <div id="accounts-list" class="list-group"></div>
+    </section>
+
+    <!-- TEAM TAB -->
+    <section id="tab-team" class="hidden">
+      <div class="row-between mb-3">
+        <h2 class="section-title" data-i18n="tabTeam">Team</h2>
+        <button type="button" id="open-new-member-btn" class="btn btn-primary btn-sm"></button>
+      </div>
+      <div id="members-list" class="list-group"></div>
+    </section>
+
+    <!-- LOGS TAB -->
+    <section id="tab-logs" class="hidden">
+      <div class="row-between mb-3">
+        <h2 class="section-title" data-i18n="tabLogs">Logs</h2>
+        <button type="button" id="refresh-audit-btn" class="btn btn-secondary btn-sm" data-i18n="refresh">Refresh</button>
+      </div>
+      <div class="filters-grid">
+        <select id="audit-account-filter" class="select" aria-label="Filter by account">
+          <option value="all" data-i18n="allAccounts">All</option>
+        </select>
+        <select id="audit-action-filter" class="select" aria-label="Filter by action">
+          <option value="all" data-i18n="allActions">All</option>
+          <option value="otp_fetch">otp_fetch</option>
+          <option value="login">login</option>
+          <option value="session_kill">session_kill</option>
+          <option value="member_created">member_created</option>
+          <option value="member_updated">member_updated</option>
+          <option value="member_deleted">member_deleted</option>
+          <option value="session_linked">session_linked</option>
+          <option value="keepalive_ping">keepalive_ping</option>
+          <option value="settings_updated">settings_updated</option>
+          <option value="setup_completed">setup_completed</option>
+        </select>
+        <select id="audit-actor-filter" class="select" aria-label="Filter by actor">
+          <option value="all" data-i18n="allActors">All</option>
+          <option value="owner">owner</option>
+          <option value="member">member</option>
+          <option value="system">system</option>
+        </select>
+      </div>
+      <div id="audit-list" class="list-group"></div>
+    </section>
+
+    <!-- SETTINGS TAB -->
+    <section id="tab-settings" class="hidden">
+      <div class="section">
+        <h2 class="section-title mb-2" data-i18n="encryptionStatusTitle">Encryption</h2>
+        <div id="settings-encryption-info"></div>
+      </div>
+
+      <div class="section">
+        <h2 class="section-title mb-3" data-i18n="changePasswordTitle">Owner password</h2>
+        <div id="pw-notice" class="notice hidden"></div>
+        <form id="change-pw-form">
+          <div class="field">
+            <label class="field-label" for="cur-pw" data-i18n="currentPassword">Current password</label>
+            <input id="cur-pw" class="input" type="password" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="new-pw" data-i18n="newPassword">New password</label>
+            <input id="new-pw" class="input" type="password" minlength="10" required />
+          </div>
+          <button type="submit" id="change-pw-btn" class="btn btn-primary btn-sm" data-i18n="updatePassword">Update password</button>
+        </form>
+      </div>
+
+      <div class="section">
+        <h2 class="section-title mb-3" data-i18n="updateApiTitle">Global API keys</h2>
+        <div id="api-notice" class="notice hidden"></div>
+        <form id="update-api-form">
+          <div class="field">
+            <label class="field-label" for="upd-api-id" data-i18n="apiId">API ID</label>
+            <input id="upd-api-id" class="input mono ltr" type="number" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="upd-api-hash" data-i18n="apiHash">API Hash</label>
+            <input id="upd-api-hash" class="input mono ltr" type="text" required />
+          </div>
+          <button type="submit" id="update-api-btn" class="btn btn-secondary btn-sm" data-i18n="updateApiBtn">Save API keys</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- Add / Re-link Account Sheet -->
+  <div id="account-sheet" class="sheet-backdrop hidden">
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="account-sheet-title" class="sheet-title" data-i18n="addAccount">Add account</h3>
+        <button type="button" id="close-account-sheet" class="btn btn-ghost btn-icon" aria-label="Close"></button>
+      </div>
+      <div id="account-sheet-notice" class="notice hidden"></div>
+
+      <div class="field">
+        <label class="field-label" for="acct-label-input" data-i18n="accountLabelField">Account label</label>
+        <input id="acct-label-input" class="input" type="text" maxlength="48" data-i18n-placeholder="accountLabelPlaceholder" placeholder="Support Line" />
+      </div>
+
+      <div class="segmented">
+        <button type="button" id="acct-mode-import" class="active" data-i18n="modeImport">Session string</button>
+        <button type="button" id="acct-mode-direct" data-i18n="modeDirect">Phone login</button>
+      </div>
+
+      <details class="guide">
+        <summary data-i18n="customApiToggle">Custom API keys (optional)</summary>
+        <div class="mt-2">
+          <div class="mb-2">
+            <a class="btn btn-secondary btn-sm" href="https://my.telegram.org" target="_blank" rel="noopener noreferrer" data-i18n="apiGuideOpenLink">Open my.telegram.org</a>
+          </div>
+          <div class="field">
+            <label class="field-label" for="acct-api-id" data-i18n="apiId">API ID</label>
+            <input id="acct-api-id" class="input mono ltr" type="number" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label class="field-label" for="acct-api-hash" data-i18n="apiHash">API Hash</label>
+            <input id="acct-api-hash" class="input mono ltr" type="text" />
+          </div>
+        </div>
+      </details>
+
+      <div id="acct-import-panel">
+        <div class="field">
+          <label class="field-label" for="acct-auth-string" data-i18n="authStringLabel">Auth string</label>
+          <textarea id="acct-auth-string" class="textarea ltr" spellcheck="false" data-i18n-placeholder="authStringPlaceholder"></textarea>
+        </div>
+        <button type="button" id="acct-import-submit" class="btn btn-primary btn-block" data-i18n="save">Save</button>
+      </div>
+
+      <div id="acct-direct-panel" class="hidden">
+        <div id="acct-phone-step">
+          <div class="field">
+            <label class="field-label" for="acct-phone" data-i18n="phoneLabel">Phone number</label>
+            <input id="acct-phone" class="input mono ltr" type="tel" data-i18n-placeholder="phonePlaceholder" placeholder="+14155552671" />
+          </div>
+          <button type="button" id="acct-send-code" class="btn btn-primary btn-block" data-i18n="sendCode">Send code</button>
+        </div>
+        <div id="acct-code-step" class="hidden">
+          <div class="field">
+            <label class="field-label" for="acct-code" data-i18n="codeLabel">Telegram code</label>
+            <input id="acct-code" class="input mono ltr" type="text" inputmode="numeric" style="text-align:center;" />
+            <div class="field-hint" data-i18n="codeForwardHint">Type the code directly — forwarding it into Telegram Saved Messages invalidates it.</div>
+          </div>
+          <button type="button" id="acct-verify-code" class="btn btn-primary btn-block" data-i18n="verifyCode">Verify &amp; link</button>
+        </div>
+        <div id="acct-2fa-step" class="hidden">
+          <div class="field">
+            <label class="field-label" for="acct-2fa" data-i18n="twoFaLabel">2FA password</label>
+            <input id="acct-2fa" class="input" type="password" />
+          </div>
+          <button type="button" id="acct-verify-2fa" class="btn btn-primary btn-block" data-i18n="submitTwoFa">Verify 2FA</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rename Account Sheet -->
+  <div id="rename-sheet" class="sheet-backdrop hidden">
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 class="sheet-title" data-i18n="renameAccount">Rename</h3>
+        <button type="button" id="close-rename-sheet" class="btn btn-ghost btn-icon" aria-label="Close"></button>
+      </div>
+      <form id="rename-form">
+        <div class="field">
+          <label class="field-label" for="rename-input" data-i18n="accountLabelField">Account label</label>
+          <input id="rename-input" class="input" type="text" maxlength="48" required />
+        </div>
+        <button type="submit" id="rename-submit" class="btn btn-primary btn-block" data-i18n="save">Save</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Active Devices (Kill-Switch) Sheet -->
+  <div id="devices-sheet" class="sheet-backdrop hidden">
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="devices-sheet-title" class="sheet-title" data-i18n="devicesTitle">Active sessions</h3>
+        <button type="button" id="close-devices-sheet" class="btn btn-ghost btn-icon" aria-label="Close"></button>
+      </div>
+      <div id="devices-notice" class="notice hidden"></div>
+      <div id="devices-list" class="list-group mb-3"></div>
+      <button type="button" id="kill-others-btn" class="btn btn-danger btn-block" data-i18n="terminateOthers">Log out all others</button>
+    </div>
+  </div>
+
+  <!-- Create Member Sheet -->
+  <div id="member-sheet" class="sheet-backdrop hidden">
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 class="sheet-title" data-i18n="newMember">New key</h3>
+        <button type="button" id="close-member-sheet" class="btn btn-ghost btn-icon" aria-label="Close"></button>
+      </div>
+      <div id="member-sheet-notice" class="notice hidden"></div>
+
+      <form id="create-member-form">
+        <div class="field">
+          <label class="field-label" for="new-member-name" data-i18n="memberName">Label</label>
+          <input id="new-member-name" class="input" type="text" maxlength="64" required data-i18n-placeholder="memberNamePlaceholder" placeholder="Support Agent" />
+        </div>
+        <div class="field">
+          <label class="field-label" data-i18n="assignAccounts">Accounts</label>
+          <div id="new-member-accounts" class="check-list"></div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="new-member-expiry" data-i18n="expiryLabel">Expiration</label>
+          <select id="new-member-expiry" class="select">
+            <option value="never" data-i18n="expiryNever">Never</option>
+            <option value="1h" data-i18n="expiry1h">1 hour</option>
+            <option value="24h" data-i18n="expiry24h">24 hours</option>
+            <option value="7d" data-i18n="expiry7d">7 days</option>
+            <option value="30d" data-i18n="expiry30d">30 days</option>
+            <option value="custom" data-i18n="expiryCustom">Custom date</option>
+          </select>
+        </div>
+        <div id="custom-expiry-wrap" class="field hidden">
+          <input id="custom-expiry-input" class="input ltr" type="datetime-local" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="new-member-max" data-i18n="maxUsesLabel">Max requests</label>
+          <input id="new-member-max" class="input mono ltr" type="number" min="1" max="100000" data-i18n-placeholder="maxUsesPlaceholder" placeholder="Unlimited" />
+        </div>
+        <button type="submit" id="create-member-submit" class="btn btn-primary btn-block" data-i18n="createKey">Create key</button>
+      </form>
+
+      <div id="key-created-view" class="hidden">
+        <div class="notice notice-warn" data-i18n="keyCreatedWarn">Shown once. Save it now.</div>
+        <div class="field">
+          <label class="field-label" data-i18n="accessKeyLabel">Access key</label>
+          <div id="created-key-text" class="key-box"></div>
+          <button type="button" id="copy-created-key" class="btn btn-primary btn-sm btn-block mt-2"></button>
+        </div>
+        <div class="field">
+          <label class="field-label" data-i18n="shareLinkLabel">Share link</label>
+          <div id="created-link-text" class="key-box" style="font-size:12px;"></div>
+          <button type="button" id="copy-created-link" class="btn btn-secondary btn-sm btn-block mt-2"></button>
+        </div>
+        <button type="button" id="done-created-key" class="btn btn-ghost btn-block" data-i18n="close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Member Accounts Sheet -->
+  <div id="edit-member-sheet" class="sheet-backdrop hidden">
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="edit-member-title" class="sheet-title" data-i18n="editAccounts">Accounts</h3>
+        <button type="button" id="close-edit-member-sheet" class="btn btn-ghost btn-icon" aria-label="Close"></button>
+      </div>
+      <div id="edit-member-notice" class="notice hidden"></div>
+      <form id="edit-member-form">
+        <div class="field">
+          <div id="edit-member-accounts" class="check-list"></div>
+        </div>
+        <button type="submit" id="edit-member-submit" class="btn btn-primary btn-block" data-i18n="save">Save</button>
+      </form>
+    </div>
+  </div>
 
   <footer class="page-footer" data-i18n="footerNote">OTP-only relay · 777000 only</footer>
 
   <script src="/i18n.js"></script>
   <script src="/ui.js"></script>
   <script src="/common.js"></script>
+  <script src="/owner.js"></script>
   <script src="/portal.js"></script>
 </body>
 </html>

@@ -67,6 +67,11 @@ describe('single-file release bundle (dist/teleanchor-worker.mjs)', () => {
       assert.equal(rootRes.status, 302);
       assert.equal(rootRes.headers.get('location'), '/setup');
 
+      // Legacy /owner redirects cleanly to unified single page /
+      const ownerRedirect = await worker.fetch(new Request('https://teleanchor.example/owner'), env, ctx);
+      assert.equal(ownerRedirect.status, 302);
+      assert.equal(ownerRedirect.headers.get('location'), '/setup'); // uninitialized redirects to /setup
+
       // /setup serves embedded HTML with cache-busted JS/CSS references
       const setupRes = await worker.fetch(new Request('https://teleanchor.example/setup'), env, ctx);
       assert.equal(setupRes.status, 200);

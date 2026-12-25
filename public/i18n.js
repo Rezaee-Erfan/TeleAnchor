@@ -83,6 +83,8 @@
       setupSuccessDesc: 'Setup is now locked.',
 
       // Member Portal
+      credentialLabel: 'Password or access key',
+      credentialPlaceholder: 'Enter password or OTP-XXXX-XXXX-XXXX',
       portalTitle: 'Login Code',
       accessKeyLabel: 'Access key',
       accessKeyPlaceholder: 'OTP-XXXX-XXXX-XXXX',
@@ -302,6 +304,8 @@
       setupSuccessDesc: 'راه‌اندازی قفل شد.',
 
       // Member Portal
+      credentialLabel: 'رمز عبور یا کلید دسترسی',
+      credentialPlaceholder: 'رمز مالک یا کلید OTP-XXXX-XXXX-XXXX',
       portalTitle: 'کد ورود',
       accessKeyLabel: 'کلید دسترسی',
       accessKeyPlaceholder: 'OTP-XXXX-XXXX-XXXX',

@@ -4,6 +4,7 @@ import {
   bootstrapMiddleware,
   securityHeadersMiddleware,
 } from './middleware/security.ts';
+import { authRoutes } from './routes/auth.ts';
 import { ownerRoutes } from './routes/owner.ts';
 import { portalRoutes } from './routes/portal.ts';
 import { setupRoutes } from './routes/setup.ts';
@@ -31,6 +32,7 @@ app.get('/api/health', (c) => {
 });
 
 app.route('/api/setup', setupRoutes);
+app.route('/api/auth', authRoutes);
 app.route('/api/member', portalRoutes);
 app.route('/api/portal', portalRoutes);
 app.route('/api/owner', ownerRoutes);
@@ -77,11 +79,18 @@ app.get('*', async (c) => {
     return c.text('Setup is already completed and permanently locked.', 403);
   }
 
-  if (path === '/owner' || path === '/owner/' || path === '/owner.html') {
-    return serveAsset(c.env, c.req.raw, '/owner.html');
+  // Single unified entry page: legacy /owner and /portal redirect cleanly to /
+  if (
+    path === '/owner' ||
+    path === '/owner/' ||
+    path === '/owner.html' ||
+    path === '/portal' ||
+    path === '/portal/'
+  ) {
+    return c.redirect('/', 302);
   }
 
-  if (path === '/' || path === '/portal' || path === '/portal/' || path === '/index.html') {
+  if (path === '/' || path === '/index.html') {
     return serveAsset(c.env, c.req.raw, '/index.html');
   }
 

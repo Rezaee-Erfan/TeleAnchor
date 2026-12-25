@@ -138,7 +138,7 @@
     });
     stepDone.classList.remove('hidden');
     setTimeout(() => {
-      window.location.href = '/owner';
+      window.location.href = '/';
     }, 900);
   }
 

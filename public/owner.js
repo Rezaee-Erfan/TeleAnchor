@@ -3,9 +3,7 @@
   const { api, formatRelativeAge, formatTimestamp, formatCountdown, setNotice, escapeHtml } = window.TA;
   const {
     icon,
-    initThemeToggle,
     setButtonLoading,
-    setFieldError,
     openSheet,
     closeSheet,
     bindSheetBackdrops,
@@ -14,17 +12,10 @@
     copyWithMorph,
   } = window.TA_UI;
 
-  const loginScreen = document.getElementById('owner-login-screen');
   const dashboard = document.getElementById('owner-dashboard');
-  const logoutBtn = document.getElementById('owner-logout-btn');
-  const loginForm = document.getElementById('owner-login-form');
-  const loginPw = document.getElementById('owner-login-password');
-  const loginError = document.getElementById('owner-login-error');
-  const loginBtn = document.getElementById('owner-login-btn');
   const dashNotice = document.getElementById('dash-notice');
 
   // Wire static SVG icons
-  logoutBtn.innerHTML = icon('logout', 'icon-sm');
   document.querySelectorAll('[id^="close-"]').forEach((btn) => {
     btn.innerHTML = icon('x', 'icon-sm');
   });
@@ -66,18 +57,16 @@
   }
 
   function showDashboard() {
-    loginScreen.classList.add('hidden');
     dashboard.classList.remove('hidden');
-    logoutBtn.classList.remove('hidden');
     loadOverview();
   }
 
   function showLogin() {
     clearInterval(cooldownTimer);
     clearInterval(ageTimer);
-    dashboard.classList.add('hidden');
-    logoutBtn.classList.add('hidden');
-    loginScreen.classList.remove('hidden');
+    if (typeof window.TA_SHOW_LOGIN === 'function') {
+      window.TA_SHOW_LOGIN();
+    }
   }
 
   // Tabs
@@ -965,35 +954,10 @@
     }
   });
 
-  // Owner Auth
-  loginForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    setFieldError(loginPw, loginError, '');
-    setButtonLoading(loginBtn, true, t('signInBtn'));
-    try {
-      await api('/api/owner/login', {
-        method: 'POST',
-        body: { password: loginPw.value },
-      });
-      loginPw.value = '';
-      showDashboard();
-    } catch (err) {
-      setFieldError(loginPw, loginError, err.message);
-    } finally {
-      setButtonLoading(loginBtn, false);
-    }
-  });
-
-  logoutBtn.addEventListener('click', async () => {
-    try {
-      await api('/api/owner/logout', { method: 'POST' });
-    } catch {
-      // ignore
-    }
-    showLogin();
-  });
+  let booted = false;
 
   document.addEventListener('ta:langchange', () => {
+    if (!booted) return;
     syncStaticLabels();
     populateAuditAccountFilter();
     renderOtpTab();
@@ -1003,21 +967,12 @@
     renderEncryptionInfo();
   });
 
-  async function init() {
-    initThemeToggle();
-    bindSheetBackdrops();
-    window.TA_I18N.init();
-    syncStaticLabels();
-    try {
-      const data = await api('/api/owner/overview');
-      accounts = data.accounts || [];
-      encryptionKeySource = data.encryptionKeySource || 'db';
-      selectedAccountId = accounts[0]?.id ?? null;
-      showDashboard();
-    } catch {
-      showLogin();
+  window.TA_OWNER_BOOT = function () {
+    if (!booted) {
+      booted = true;
+      bindSheetBackdrops();
     }
-  }
-
-  init();
+    syncStaticLabels();
+    showDashboard();
+  };
 })();

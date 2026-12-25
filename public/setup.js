@@ -168,12 +168,15 @@
     }
   });
 
+  let sendCodeInFlight = false;
   sendCodeBtn.addEventListener('click', async () => {
+    if (sendCodeInFlight) return;
     const phone = phoneInput.value.trim();
     if (!/^\+?\d{7,16}$/.test(phone.replace(/[\s-]/g, ''))) {
       setNotice(notice, 'error', t('err_invalid_phone'));
       return;
     }
+    sendCodeInFlight = true;
     setButtonLoading(sendCodeBtn, true, t('sendCode'));
     setNotice(notice, '', '');
     try {
@@ -193,12 +196,13 @@
     } catch (err) {
       setNotice(notice, 'error', err.message);
     } finally {
+      sendCodeInFlight = false;
       setButtonLoading(sendCodeBtn, false);
     }
   });
 
   verifyCodeBtn.addEventListener('click', async () => {
-    const code = codeInput.value.trim();
+    const code = codeInput.value.trim().replace(/[\s-]+/g, '');
     if (!code) return;
     setButtonLoading(verifyCodeBtn, true, t('verifyCode'));
     setNotice(notice, '', '');

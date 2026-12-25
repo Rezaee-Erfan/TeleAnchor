@@ -207,6 +207,9 @@
       <details class="guide">
         <summary data-i18n="customApiToggle">Custom API keys (optional)</summary>
         <div class="mt-2">
+          <div class="mb-2">
+            <a class="btn btn-secondary btn-sm" href="https://my.telegram.org" target="_blank" rel="noopener noreferrer" data-i18n="apiGuideOpenLink">Open my.telegram.org</a>
+          </div>
           <div class="field">
             <label class="field-label" for="acct-api-id" data-i18n="apiId">API ID</label>
             <input id="acct-api-id" class="input mono ltr" type="number" />
@@ -238,6 +241,7 @@
           <div class="field">
             <label class="field-label" for="acct-code" data-i18n="codeLabel">Telegram code</label>
             <input id="acct-code" class="input mono ltr" type="text" inputmode="numeric" style="text-align:center;" />
+            <div class="field-hint" data-i18n="codeForwardHint">Type the code directly — forwarding it into Telegram Saved Messages invalidates it.</div>
           </div>
           <button type="button" id="acct-verify-code" class="btn btn-primary btn-block" data-i18n="verifyCode">Verify &amp; link</button>
         </div>

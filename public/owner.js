@@ -439,8 +439,11 @@
     }
   });
 
+  let ownerSendCodeInFlight = false;
   document.getElementById('acct-send-code').addEventListener('click', async (e) => {
+    if (ownerSendCodeInFlight) return;
     const btn = e.currentTarget;
+    ownerSendCodeInFlight = true;
     setNotice(acctSheetNotice, '', '');
     setButtonLoading(btn, true, t('sendCode'));
     try {
@@ -460,12 +463,15 @@
     } catch (err) {
       setNotice(acctSheetNotice, 'error', err.message);
     } finally {
+      ownerSendCodeInFlight = false;
       setButtonLoading(btn, false);
     }
   });
 
   document.getElementById('acct-verify-code').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
+    const code = document.getElementById('acct-code').value.trim().replace(/[\s-]+/g, '');
+    if (!code) return;
     setNotice(acctSheetNotice, '', '');
     setButtonLoading(btn, true, t('verifyCode'));
     try {
@@ -473,7 +479,7 @@
         method: 'POST',
         body: {
           flowId: loginFlowId,
-          code: document.getElementById('acct-code').value.trim(),
+          code,
         },
       });
       if (res.passwordRequired) {

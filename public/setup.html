@@ -69,12 +69,26 @@
 
       <!-- Step 2: Global API Credentials -->
       <div id="step-2" class="hidden">
-        <details class="guide">
-          <summary data-i18n="apiGuideSummary">Get keys from my.telegram.org</summary>
+        <details class="guide" open>
+          <summary data-i18n="apiGuideSummary">How to get API ID &amp; API Hash</summary>
+          <div class="mt-2">
+            <a class="btn btn-secondary btn-sm" href="https://my.telegram.org" target="_blank" rel="noopener noreferrer" data-i18n="apiGuideOpenLink">Open my.telegram.org</a>
+          </div>
           <ol>
-            <li data-i18n="apiGuide1">Sign in at my.telegram.org.</li>
-            <li data-i18n="apiGuide2">Open API development tools.</li>
-            <li data-i18n="apiGuide3">Copy api_id and api_hash.</li>
+            <li data-i18n="apiGuideStep1">Open the link above and enter your Telegram phone number (with country code, e.g. +1 or +98).</li>
+            <li data-i18n="apiGuideStep2">Check your Telegram app and type the login code Telegram sends you.</li>
+            <li data-i18n="apiGuideStep3">Tap "API development tools".</li>
+            <li>
+              <span data-i18n="apiGuideStep4">If you see a "Create new application" form, fill it like this:</span>
+              <ul style="margin:6px 0 4px; padding-inline-start:18px;">
+                <li data-i18n="apiGuideAppTitle">App title: MyAnchor (any name works)</li>
+                <li data-i18n="apiGuideShortName">Short name: myanchor (letters/numbers, no spaces)</li>
+                <li data-i18n="apiGuideUrl">URL: leave empty</li>
+                <li data-i18n="apiGuidePlatform">Platform: Other (or Desktop)</li>
+              </ul>
+            </li>
+            <li data-i18n="apiGuideStep5">Tap "Create application" at the bottom.</li>
+            <li data-i18n="apiGuideStep6">Copy App api_id (numbers) and App api_hash (32 characters) into the boxes below.</li>
           </ol>
         </details>
 
@@ -135,6 +149,7 @@
             <div class="field">
               <label class="field-label" for="tg-code" data-i18n="codeLabel">Telegram code</label>
               <input id="tg-code" class="input mono ltr" type="text" inputmode="numeric" style="text-align:center;" data-i18n-placeholder="codePlaceholder" placeholder="12345" />
+              <div class="field-hint" data-i18n="codeForwardHint">Type the code directly — forwarding it into Telegram Saved Messages invalidates it.</div>
             </div>
             <div class="row mt-4">
               <button type="button" id="direct-reset-btn" class="btn btn-secondary" data-i18n="back">Back</button>

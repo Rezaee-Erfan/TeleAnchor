@@ -363,7 +363,7 @@ ownerRoutes.post('/accounts/login/verify', async (c) => {
   }
 
   const flowId = typeof body.flowId === 'string' ? body.flowId.trim() : '';
-  const code = typeof body.code === 'string' ? body.code.trim().replace(/\s+/g, '') : '';
+  const code = typeof body.code === 'string' ? body.code.trim().replace(/[\s-]+/g, '') : '';
   const password = typeof body.password === 'string' ? body.password : '';
   if (!flowId) {
     return c.json({ code: 'temp_state_missing', message: 'Flow ID is required.' }, 400);

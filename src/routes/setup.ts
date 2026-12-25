@@ -226,7 +226,7 @@ setupRoutes.post('/direct/verify-code', async (c) => {
   }
 
   const flowId = typeof body.flowId === 'string' ? body.flowId.trim() : '';
-  const code = typeof body.code === 'string' ? body.code.trim().replace(/\s+/g, '') : '';
+  const code = typeof body.code === 'string' ? body.code.trim().replace(/[\s-]+/g, '') : '';
   if (!flowId || !code) {
     return c.json({ code: 'invalid_code', message: 'Flow ID and code are required.' }, 400);
   }

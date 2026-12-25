@@ -419,8 +419,18 @@ function encodeStorageValue(val: unknown): unknown {
   if (val instanceof Uint8Array) {
     return { __ta: 'bytes', v: bytesToBase64(val) };
   }
+  if (val instanceof ArrayBuffer) {
+    return { __ta: 'bytes', v: bytesToBase64(new Uint8Array(val)) };
+  }
   if (val instanceof Date) {
     return { __ta: 'date', v: val.getTime() };
+  }
+  if (val instanceof Map) {
+    const entries: Array<[unknown, unknown]> = [];
+    for (const [mk, mv] of val.entries()) {
+      entries.push([encodeStorageValue(mk), encodeStorageValue(mv)]);
+    }
+    return { __ta: 'map', v: entries };
   }
   if (Array.isArray(val)) {
     return val.map(encodeStorageValue);
@@ -428,7 +438,9 @@ function encodeStorageValue(val: unknown): unknown {
   if (typeof val === 'object' && val !== null) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) {
-      out[k] = encodeStorageValue(v);
+      if (v !== undefined) {
+        out[k] = encodeStorageValue(v);
+      }
     }
     return out;
   }
@@ -450,6 +462,13 @@ function decodeStorageValue(val: unknown): unknown {
     if (rec.__ta === 'date' && typeof rec.v === 'number') {
       return new Date(rec.v);
     }
+    if (rec.__ta === 'map' && Array.isArray(rec.v)) {
+      const m = new Map<unknown, unknown>();
+      for (const pair of rec.v as Array<[unknown, unknown]>) {
+        m.set(decodeStorageValue(pair[0]), decodeStorageValue(pair[1]));
+      }
+      return m;
+    }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rec)) {
       out[k] = decodeStorageValue(v);
@@ -459,7 +478,32 @@ function decodeStorageValue(val: unknown): unknown {
   return val;
 }
 
-export class SerializableStorageMemory extends StorageMemory {
+/**
+ * Losslessly serializable MTKruto Storage adapter for stateless Workers.
+ *
+ * CRITICAL: `isMemory` MUST return `false`!
+ * In @mtkruto/browser (`0_storage_operations.js`), `StorageOperations.commit()` and
+ * `StorageValue.set()/commit()` short-circuit as no-ops when `storage.isMemory === true`.
+ * That prevented `auth` (`dc` + `authKey`) from being written into the backing Map during
+ * `auth.sendCode`, causing step 2 (`auth.signIn`) to generate a new `authKey` on the
+ * default DC and fail with `PHONE_CODE_EXPIRED`.
+ */
+export class SerializableStorage extends StorageMemory {
+  override get isMemory(): boolean {
+    return false;
+  }
+
+  override branch(id: string): SerializableStorage {
+    const branched = super.branch(id);
+    return new Proxy(branched, {
+      get(target, prop, receiver) {
+        if (prop === 'isMemory') return false;
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as unknown as SerializableStorage;
+  }
+
   exportDump(): string {
     const entries: Array<[string, unknown]> = [];
     for (const [k, v] of this.map.entries()) {
@@ -468,8 +512,8 @@ export class SerializableStorageMemory extends StorageMemory {
     return JSON.stringify(entries);
   }
 
-  static fromDump(serialized: string): SerializableStorageMemory {
-    const storage = new SerializableStorageMemory();
+  static fromDump(serialized: string): SerializableStorage {
+    const storage = new SerializableStorage();
     const entries = JSON.parse(serialized) as Array<[string, unknown]>;
     for (const [k, v] of entries) {
       storage.map.set(k, decodeStorageValue(v));
@@ -478,12 +522,14 @@ export class SerializableStorageMemory extends StorageMemory {
   }
 }
 
-export function serializeStorageMap(storage: SerializableStorageMemory): string {
+export { SerializableStorage as SerializableStorageMemory };
+
+export function serializeStorageMap(storage: SerializableStorage): string {
   return storage.exportDump();
 }
 
-export function deserializeStorageMap(serialized: string): SerializableStorageMemory {
-  return SerializableStorageMemory.fromDump(serialized);
+export function deserializeStorageMap(serialized: string): SerializableStorage {
+  return SerializableStorage.fromDump(serialized);
 }
 
 export interface DirectLoginState {
@@ -506,30 +552,19 @@ export async function startDirectLoginStep(params: {
   apiHash: string;
   phone: string;
 }): Promise<{ phoneCodeHash: string; storageDump: string }> {
-  const storage = new SerializableStorageMemory();
+  const storage = new SerializableStorage();
   const client = createWorkerClient({
     storage,
     apiId: params.apiId,
     apiHash: params.apiHash,
   });
 
+  let phoneCodeHash = '';
   try {
     await client.connect();
-    let sentCode: Api.auth_sentCode;
-    try {
-      sentCode = Api.as(
-        'auth.sentCode',
-        await client.invoke({
-          _: 'auth.sendCode',
-          phone_number: params.phone,
-          api_id: params.apiId,
-          api_hash: params.apiHash,
-          settings: { _: 'codeSettings' },
-        })
-      );
-    } catch (err) {
-      if (err instanceof MtkrutoErrors.Migrate) {
-        await client[handleMigrationError](err);
+    let sentCode: Api.auth_sentCode | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
         sentCode = Api.as(
           'auth.sentCode',
           await client.invoke({
@@ -540,21 +575,40 @@ export async function startDirectLoginStep(params: {
             settings: { _: 'codeSettings' },
           })
         );
-      } else {
+        break;
+      } catch (err) {
+        if (err instanceof MtkrutoErrors.Migrate && attempt < 2) {
+          await client[handleMigrationError](err);
+          continue;
+        }
         throw err;
       }
     }
-
+    if (!sentCode) {
+      throw new TelegramServiceError('generic', 'Failed to request Telegram login code.', 502);
+    }
+    phoneCodeHash = sentCode.phone_code_hash;
     await client.storage.commit(true);
-    return {
-      phoneCodeHash: sentCode.phone_code_hash,
-      storageDump: serializeStorageMap(storage),
-    };
   } catch (err) {
     throw mapTelegramError(err);
   } finally {
     await safeDisconnect(client);
   }
+
+  // Snapshot strictly AFTER disconnect so final authKey, post-migrate dc, and serverSalt are flushed.
+  const authRecord = storage.get<{ dc?: string | null; authKey?: Uint8Array | null }>(['auth']);
+  if (!authRecord || !authRecord.dc || !(authRecord.authKey instanceof Uint8Array) || authRecord.authKey.byteLength === 0) {
+    throw new TelegramServiceError(
+      'generic',
+      'Failed to persist Telegram authorization key for login handshake.',
+      500
+    );
+  }
+
+  return {
+    phoneCodeHash,
+    storageDump: serializeStorageMap(storage),
+  };
 }
 
 export type VerifyCodeOutcome =
@@ -579,6 +633,9 @@ export async function verifyDirectLoginCodeStep(
     apiHash: state.apiHash,
   });
 
+  let passwordRequired = false;
+  let signedInResult: { authString: string; meta: TelegramAccountMeta } | null = null;
+
   try {
     await client.connect();
     let auth: Api.auth_Authorization;
@@ -591,42 +648,52 @@ export async function verifyDirectLoginCodeStep(
       });
     } catch (err) {
       if (err instanceof MtkrutoErrors.SessionPasswordNeeded) {
+        passwordRequired = true;
         await client.storage.commit(true);
-        return {
-          status: 'password_required',
-          storageDump: serializeStorageMap(storage),
-        };
+      } else {
+        throw err;
       }
-      throw err;
     }
 
-    if (auth._ === 'auth.authorizationSignUpRequired') {
-      throw new TelegramServiceError(
-        'generic',
-        'This phone number is not registered on Telegram yet.',
-        400
-      );
+    if (!passwordRequired) {
+      if (auth!._ === 'auth.authorizationSignUpRequired') {
+        throw new TelegramServiceError(
+          'generic',
+          'This phone number is not registered on Telegram yet.',
+          400
+        );
+      }
+
+      const userId = Number(Api.as('auth.authorization', auth!).user.id);
+      await client.storage.auth.update((v) => {
+        v.userId = userId;
+        v.isBot = false;
+      });
+      await client.storage.commit(true);
+
+      const authString = await client.exportAuthString();
+      const me = await client.getMe();
+      signedInResult = {
+        authString,
+        meta: extractAccountMeta(me),
+      };
     }
-
-    const userId = Number(Api.as('auth.authorization', auth).user.id);
-    await client.storage.auth.update((v) => {
-      v.userId = userId;
-      v.isBot = false;
-    });
-    await client.storage.commit(true);
-
-    const authString = await client.exportAuthString();
-    const me = await client.getMe();
-    return {
-      status: 'signed_in',
-      authString,
-      meta: extractAccountMeta(me),
-    };
   } catch (err) {
     throw mapTelegramError(err);
   } finally {
     await safeDisconnect(client);
   }
+
+  if (passwordRequired) {
+    return {
+      status: 'password_required',
+      storageDump: serializeStorageMap(storage),
+    };
+  }
+  return {
+    status: 'signed_in',
+    ...signedInResult!,
+  };
 }
 
 export async function verifyDirectLogin2FAStep(

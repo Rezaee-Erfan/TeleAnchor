@@ -25,7 +25,7 @@ import {
   updateAccountMetaAndPing,
   updateAccountSession,
 } from './db.ts';
-import { findLatestOtpFromMessages } from './otp-parser.ts';
+import { scanLatestOtpFromMessages } from './otp-parser.ts';
 
 // Keep MTProto debug logs silent so nothing sensitive hits Worker observability logs.
 setLogVerbosity(0);
@@ -292,7 +292,7 @@ export async function fetchLatestLoginCode(
       offset_id: 0,
       offset_date: 0,
       add_offset: 0,
-      limit: 5,
+      limit: 15,
       max_id: 0,
       min_id: 0,
       hash: 0n,
@@ -302,7 +302,7 @@ export async function fetchLatestLoginCode(
       throw new TelegramServiceError('no_otp_found', 'No login code found.', 404);
     }
 
-    const candidates: Array<{ text: string; date: number }> = [];
+    const candidates: Array<{ id: number; text: string; date: number }> = [];
     for (const msg of history.messages) {
       if (msg._ !== 'message') continue;
       if (msg.out) continue;
@@ -310,12 +310,25 @@ export async function fetchLatestLoginCode(
         continue;
       }
       if (typeof msg.message === 'string' && msg.message.length > 0) {
-        candidates.push({ text: msg.message, date: msg.date });
+        candidates.push({ id: msg.id, text: msg.message, date: msg.date });
       }
     }
 
-    const parsed = findLatestOtpFromMessages(candidates);
-    if (!parsed) {
+    const scan = scanLatestOtpFromMessages(candidates);
+    // Safe zero-PII diagnostic log for Worker observability (never logs text, phone, or OTP digits).
+    console.log(
+      JSON.stringify({
+        event: 'otp_scan',
+        accountId,
+        scanned: scan.scanned,
+        newestDate: scan.newestDate,
+        matchedDate: scan.match?.receivedAt ?? null,
+        newestMatched: scan.newestMatched,
+        newestHas5Digits: scan.newestHas5Digits,
+      })
+    );
+
+    if (!scan.match) {
       throw new TelegramServiceError(
         'no_otp_found',
         'No recent 5-digit login code found in service notifications (777000).',
@@ -325,9 +338,9 @@ export async function fetchLatestLoginCode(
 
     const nowSec = Math.floor(Date.now() / 1000);
     return {
-      code: parsed.code,
-      receivedAt: parsed.receivedAt,
-      ageSeconds: Math.max(0, nowSec - parsed.receivedAt),
+      code: scan.match.code,
+      receivedAt: scan.match.receivedAt,
+      ageSeconds: Math.max(0, nowSec - scan.match.receivedAt),
     };
   });
 }

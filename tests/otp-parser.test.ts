@@ -4,6 +4,7 @@ import {
   extractTelegramOtp,
   findLatestOtpFromMessages,
   normalizeDigits,
+  scanLatestOtpFromMessages,
 } from '../src/services/otp-parser.ts';
 
 describe('Telegram 777000 OTP parser', () => {
@@ -119,5 +120,42 @@ describe('Telegram 777000 OTP parser', () => {
       ]),
       null
     );
+  });
+
+  it('handles Unicode BiDi marks, NBSP, newer Telegram phrasing, and standalone 5-digit codes', () => {
+    // BiDi isolate marks around Persian digits after colon
+    assert.equal(extractTelegramOtp('کد ورود:\u200e \u2066۹۸۷۶۵\u2069.'), '98765');
+    assert.equal(extractTelegramOtp('Login code:\u00a0\u200e43210.'), '43210');
+
+    // Extended English & Persian formats
+    assert.equal(extractTelegramOtp('Login code.\n\n55123'), '55123');
+    assert.equal(extractTelegramOtp('Verification code: 66234.'), '66234');
+    assert.equal(extractTelegramOtp('77345 is your Telegram login code.'), '77345');
+    assert.equal(extractTelegramOtp('Your code is 88456.'), '88456');
+    assert.equal(extractTelegramOtp('Code: 99567'), '99567');
+    assert.equal(extractTelegramOtp('Login code: **13579**'), '13579');
+    assert.equal(extractTelegramOtp('کد ورود به حساب تلگرام شما: ۲۴۶۸۰'), '24680');
+    assert.equal(extractTelegramOtp('کد تایید ورود به تلگرام: ۳۵۷۹۱'), '35791');
+    assert.equal(extractTelegramOtp('رمز ورود: 46802'), '46802');
+    assert.equal(extractTelegramOtp('  19283  '), '19283');
+  });
+
+  it('breaks same-second timestamp ties by message id and reports scan diagnostics', () => {
+    const scan = scanLatestOtpFromMessages([
+      { id: 10, text: 'Login code: 11111.', date: 1700000300 },
+      { id: 12, text: 'Login code: 22222.', date: 1700000300 },
+    ]);
+    assert.deepEqual(scan.match, { code: '22222', receivedAt: 1700000300 });
+    assert.equal(scan.scanned, 2);
+    assert.equal(scan.newestMatched, true);
+    assert.equal(scan.newestHas5Digits, true);
+
+    const skippedNewest = scanLatestOtpFromMessages([
+      { id: 1, text: 'Login code: 11111.', date: 1700000100 },
+      { id: 2, text: 'Unrecognized alert ref 98765', date: 1700000999 },
+    ]);
+    assert.deepEqual(skippedNewest.match, { code: '11111', receivedAt: 1700000100 });
+    assert.equal(skippedNewest.newestMatched, false);
+    assert.equal(skippedNewest.newestHas5Digits, true);
   });
 });

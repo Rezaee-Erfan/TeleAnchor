@@ -107,7 +107,9 @@
     setNotice(notice, '', '');
     const isImport = mode === 'import';
     modeImportBtn.classList.toggle('active', isImport);
+    modeImportBtn.setAttribute('aria-selected', String(isImport));
     modeDirectBtn.classList.toggle('active', !isImport);
+    modeDirectBtn.setAttribute('aria-selected', String(!isImport));
     modeImportPanel.classList.toggle('hidden', !isImport);
     modeDirectPanel.classList.toggle('hidden', isImport);
   }
@@ -123,11 +125,15 @@
     direct2faStep.classList.toggle('hidden', which !== '2fa');
   }
 
-  document.getElementById('direct-reset-btn').addEventListener('click', () => {
+  function resetDirectFlow() {
     loginFlowId = null;
+    codeInput.value = '';
+    twoFaInput.value = '';
     showDirectSubStep('phone');
     setNotice(notice, '', '');
-  });
+  }
+  document.getElementById('direct-reset-btn').addEventListener('click', resetDirectFlow);
+  document.getElementById('direct-2fa-reset-btn').addEventListener('click', resetDirectFlow);
 
   function finishSuccess() {
     setNotice(notice, '', '');

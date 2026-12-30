@@ -5,8 +5,8 @@ export interface RateLimitResult {
 }
 
 /**
- * Lightweight D1-backed fixed-window rate limiter.
- * Safe across stateless Worker isolates.
+ * Atomic D1-backed fixed-window rate limiter.
+ * Safe against concurrent burst races across stateless Worker isolates.
  */
 export async function checkRateLimit(
   db: D1Database,
@@ -17,33 +17,35 @@ export async function checkRateLimit(
   const now = Date.now();
   const resetAt = now + windowMs;
 
-  const existing = await db
-    .prepare('SELECT count, window_start, reset_at FROM rate_limits WHERE bucket = ?')
-    .bind(bucket)
-    .first<{ count: number; window_start: number; reset_at: number }>();
+  const row = await db
+    .prepare(
+      `INSERT INTO rate_limits (bucket, count, window_start, reset_at)
+       VALUES (?, 1, ?, ?)
+       ON CONFLICT(bucket) DO UPDATE SET
+         count = CASE
+           WHEN rate_limits.reset_at <= excluded.window_start THEN 1
+           WHEN rate_limits.count > ? THEN rate_limits.count
+           ELSE rate_limits.count + 1
+         END,
+         window_start = CASE
+           WHEN rate_limits.reset_at <= excluded.window_start THEN excluded.window_start
+           ELSE rate_limits.window_start
+         END,
+         reset_at = CASE
+           WHEN rate_limits.reset_at <= excluded.window_start THEN excluded.reset_at
+           ELSE rate_limits.reset_at
+         END
+       RETURNING count, reset_at`
+    )
+    .bind(bucket, now, resetAt, limit)
+    .first<{ count: number; reset_at: number }>();
 
-  if (!existing || existing.reset_at <= now) {
-    await db
-      .prepare(
-        `INSERT INTO rate_limits (bucket, count, window_start, reset_at)
-         VALUES (?, 1, ?, ?)
-         ON CONFLICT(bucket) DO UPDATE SET
-           count = 1,
-           window_start = excluded.window_start,
-           reset_at = excluded.reset_at`
-      )
-      .bind(bucket, now, resetAt)
-      .run();
-
-    return {
-      allowed: true,
-      remaining: Math.max(0, limit - 1),
-      retryAfterSeconds: 0,
-    };
+  if (!row) {
+    return { allowed: false, remaining: 0, retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000)) };
   }
 
-  if (existing.count >= limit) {
-    const retryAfterSeconds = Math.max(1, Math.ceil((existing.reset_at - now) / 1000));
+  if (row.count > limit) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((row.reset_at - now) / 1000));
     return {
       allowed: false,
       remaining: 0,
@@ -51,14 +53,9 @@ export async function checkRateLimit(
     };
   }
 
-  await db
-    .prepare('UPDATE rate_limits SET count = count + 1 WHERE bucket = ?')
-    .bind(bucket)
-    .run();
-
   return {
     allowed: true,
-    remaining: Math.max(0, limit - (existing.count + 1)),
+    remaining: Math.max(0, limit - row.count),
     retryAfterSeconds: 0,
   };
 }

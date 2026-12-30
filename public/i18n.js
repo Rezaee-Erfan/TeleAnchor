@@ -7,6 +7,7 @@
       copy: 'Copy',
       copied: 'Copied',
       cancel: 'Cancel',
+      confirm: 'Confirm',
       save: 'Save',
       close: 'Close',
       delete: 'Delete',
@@ -227,6 +228,7 @@
       err_accounts_required: 'Select at least one account',
       err_account_not_found: 'Account not found',
       err_account_forbidden: 'Account access denied',
+      err_account_required: 'Select an account',
       err_no_accounts_assigned: 'No accounts assigned',
     },
 
@@ -237,6 +239,7 @@
       copy: 'کپی',
       copied: 'کپی شد',
       cancel: 'انصراف',
+      confirm: 'تایید',
       save: 'ذخیره',
       close: 'بستن',
       delete: 'حذف',
@@ -457,6 +460,7 @@
       err_accounts_required: 'حداقل یک حساب انتخاب کنید',
       err_account_not_found: 'حساب یافت نشد',
       err_account_forbidden: 'دسترسی به این حساب مجاز نیست',
+      err_account_required: 'یک حساب انتخاب کنید',
       err_no_accounts_assigned: 'حسابی تخصیص داده نشده',
     },
   };

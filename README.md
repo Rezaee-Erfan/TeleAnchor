@@ -6,7 +6,7 @@
 
 **Fastest mobile install (no GitHub fork needed):** Open the [TeleAnchor Installer](https://teleanchor-installer.rezaee-e2002.workers.dev/) to deploy the single-file release straight into your Cloudflare account.
 
-TeleAnchor keeps one or more Telegram MTProto sessions securely inside your own Cloudflare account (D1 + Web Crypto `AES-256-GCM`) and exposes **strictly 5-digit login codes** from Telegram Service Notifications (`777000`) — zero chats, zero media, zero messages.
+TeleAnchor keeps one or more Telegram MTProto sessions securely inside your own Cloudflare account (D1 + Web Crypto `AES-256-GCM`) and exposes **strictly 5- or 6-digit login codes** from Telegram Service Notifications (`777000`) — zero chats, zero media, zero messages.
 
 ---
 
@@ -57,16 +57,17 @@ TeleAnchor is **not** a Telegram client. There are zero endpoints or functions t
 ```text
 ├── DESIGN.md                  # Locked design tokens, ban list, and 5 UI primitives
 ├── migrations/
-│   ├── 0001_init.sql          # Base D1 schema
-│   └── 0002_multi_account.sql # Multi-account tables + audit_logs columns
-├── public/                    # Workers Static Assets
-│   ├── tokens.css             # Light/dark tokens, typography, 2-radius geometry
-│   ├── primitives.css         # Button, Input, ListRow, Sheet, Toast, 5-box OTP
-│   ├── ui.js                  # Lucide-style SVG icons, theme toggle, primitives
-│   ├── i18n.js / common.js    # EN/FA localization + API helpers
-│   ├── index.html / portal.js # Scoped Member OTP Portal
-│   ├── setup.html / setup.js  # One-time 3-step Setup Wizard
-│   └── owner.html / owner.js  # Multi-account Owner Dashboard
+│   ├── 0001_init.sql               # Base D1 schema
+│   ├── 0002_multi_account.sql      # Multi-account tables + audit_logs columns
+│   └── 0003_session_created_at.sql # Real Telegram session age column
+├── public/                         # Workers Static Assets
+│   ├── tokens.css                  # Light/dark tokens, typography, 2-radius geometry
+│   ├── primitives.css              # Button, Input, ListRow, Sheet, Toast, 5/6-box OTP
+│   ├── ui.js                       # Lucide-style SVG icons, theme toggle, primitives
+│   ├── i18n.js / common.js         # EN/FA localization + API helpers
+│   ├── index.html                  # Unified single-page login, Member Portal & Owner Dashboard
+│   ├── portal.js / owner.js        # Member OTP view & multi-account Owner Dashboard
+│   └── setup.html / setup.js       # One-time 3-step Setup Wizard
 ├── scripts/
 │   └── generate-session.ts    # Optional local MTKruto auth string generator
 ├── src/

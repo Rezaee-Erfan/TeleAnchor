@@ -449,6 +449,20 @@ svg.icon-sm {
   color: var(--text-secondary);
 }
 
+@media (max-width: 640px) {
+  .list-row-wrap {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .list-row-wrap .list-trailing {
+    width: 100%;
+    padding-inline-start: 48px;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}
+
 /* =========================================================================
    PRIMITIVE 4: Sheet / Modal (bottom sheet mobile, dialog desktop)
    ========================================================================= */

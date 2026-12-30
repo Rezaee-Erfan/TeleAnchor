@@ -115,8 +115,8 @@
         </div>
 
         <div class="segmented" role="tablist">
-          <button type="button" id="mode-import-btn" class="active" data-i18n="modeImport">Session string</button>
-          <button type="button" id="mode-direct-btn" data-i18n="modeDirect">Phone login</button>
+          <button type="button" id="mode-import-btn" role="tab" aria-selected="true" class="active" data-i18n="modeImport">Session string</button>
+          <button type="button" id="mode-direct-btn" role="tab" aria-selected="false" data-i18n="modeDirect">Phone login</button>
         </div>
 
         <!-- Mode 1: Import -->
@@ -162,7 +162,10 @@
               <label class="field-label" for="tg-2fa" data-i18n="twoFaLabel">2FA password</label>
               <input id="tg-2fa" class="input" type="password" autocomplete="off" data-i18n-placeholder="twoFaPlaceholder" placeholder="Cloud password" />
             </div>
-            <button type="button" id="verify-2fa-btn" class="btn btn-primary btn-block" data-i18n="submitTwoFa">Verify 2FA</button>
+            <div class="row mt-4">
+              <button type="button" id="direct-2fa-reset-btn" class="btn btn-secondary" data-i18n="back">Back</button>
+              <button type="button" id="verify-2fa-btn" class="btn btn-primary" style="flex:1;" data-i18n="submitTwoFa">Verify 2FA</button>
+            </div>
           </div>
         </div>
       </div>

@@ -30,10 +30,24 @@
   let accounts = [];
   let selectedAccountId = null;
   let otpByAccount = new Map();
+  let cooldownUntilByAccount = new Map();
+  let cooldownTotalByAccount = new Map();
   let cooldownTimer = null;
-  let cooldownRemaining = 0;
-  let cooldownTotal = 15;
   let ageTimer = null;
+
+  function getAccountCooldownRemaining(accountId) {
+    if (!accountId) return 0;
+    const until = cooldownUntilByAccount.get(accountId) || 0;
+    return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  }
+
+  function hasAnyActiveCooldown() {
+    const now = Date.now();
+    for (const until of cooldownUntilByAccount.values()) {
+      if (until > now) return true;
+    }
+    return false;
+  }
 
   logoutBtn.innerHTML = icon('logout', 'icon-sm');
   copyBtn.innerHTML = `${icon('copy', 'icon-sm')}<span>${t('copyCode')}</span>`;
@@ -70,16 +84,36 @@
   }
 
   function renderOtpAge() {
+    const rem = getAccountCooldownRemaining(selectedAccountId);
     const current = otpByAccount.get(selectedAccountId);
     if (!current) {
-      otpAgeText.textContent = cooldownRemaining > 0 ? t('cooldownLabel', { n: cooldownRemaining }) : '';
+      otpAgeText.textContent = rem > 0 ? t('cooldownLabel', { n: rem }) : '';
       return;
     }
     const age = Math.max(0, Math.floor(Date.now() / 1000) - current.receivedAt);
     const parts = [`${t('receivedLabel')}: ${formatRelativeAge(age)}`];
     if (current.cached) parts.push(t('cachedBadge'));
-    if (cooldownRemaining > 0) parts.push(t('cooldownLabel', { n: cooldownRemaining }));
+    if (rem > 0) parts.push(t('cooldownLabel', { n: rem }));
     otpAgeText.textContent = parts.join(' · ');
+  }
+
+  function syncCooldownUi() {
+    const acc = getSelectedAccount();
+    if (!acc) {
+      progressWrap.classList.add('hidden');
+      fetchBtn.disabled = true;
+      return;
+    }
+    const rem = getAccountCooldownRemaining(acc.id);
+    if (rem <= 0) {
+      progressWrap.classList.add('hidden');
+      if (!fetchBtn.dataset.origHtml) fetchBtn.disabled = false;
+      return;
+    }
+    const total = Math.max(1, cooldownTotalByAccount.get(acc.id) || 15);
+    progressWrap.classList.remove('hidden');
+    progressBar.style.width = `${Math.max(0, Math.min(100, (rem / total) * 100))}%`;
+    fetchBtn.disabled = true;
   }
 
   function renderHeaderAndOtp() {
@@ -133,29 +167,25 @@
       memberUniqueHint.classList.add('hidden');
     }
     renderOtpAge();
+    syncCooldownUi();
   }
 
-  function startCooldown(seconds) {
-    clearInterval(cooldownTimer);
-    cooldownTotal = Math.max(1, seconds);
-    cooldownRemaining = seconds;
-    progressWrap.classList.remove('hidden');
-    fetchBtn.disabled = true;
-
-    const tick = () => {
-      if (cooldownRemaining <= 0) {
-        clearInterval(cooldownTimer);
-        progressWrap.classList.add('hidden');
-        fetchBtn.disabled = false;
+  function startCooldown(accountId, seconds) {
+    if (!accountId || seconds <= 0) return;
+    cooldownTotalByAccount.set(accountId, Math.max(1, seconds));
+    cooldownUntilByAccount.set(accountId, Date.now() + seconds * 1000);
+    syncCooldownUi();
+    renderOtpAge();
+    if (!cooldownTimer) {
+      cooldownTimer = setInterval(() => {
+        syncCooldownUi();
         renderOtpAge();
-        return;
-      }
-      progressBar.style.width = `${Math.max(0, Math.min(100, (cooldownRemaining / cooldownTotal) * 100))}%`;
-      renderOtpAge();
-      cooldownRemaining -= 1;
-    };
-    tick();
-    cooldownTimer = setInterval(tick, 1000);
+        if (!hasAnyActiveCooldown()) {
+          clearInterval(cooldownTimer);
+          cooldownTimer = null;
+        }
+      }, 1000);
+    }
   }
 
   function showMemberPortal(data) {
@@ -191,7 +221,10 @@
     accounts = [];
     selectedAccountId = null;
     otpByAccount.clear();
+    cooldownUntilByAccount.clear();
+    cooldownTotalByAccount.clear();
     clearInterval(cooldownTimer);
+    cooldownTimer = null;
     clearInterval(ageTimer);
     memberView.classList.add('hidden');
     ownerDashboard.classList.add('hidden');
@@ -232,23 +265,27 @@
   fetchBtn.addEventListener('click', async () => {
     const acc = getSelectedAccount();
     if (!acc) return;
+    const targetAccId = acc.id;
+    const prevCode = otpByAccount.get(targetAccId)?.code;
     setNotice(otpNotice, '', '');
-    renderOtpBoxes(otpBoxes, null, true);
+    renderOtpBoxes(otpBoxes, null, true, prevCode?.length);
     copyBtn.classList.add('hidden');
     setButtonLoading(fetchBtn, true, t('fetchingCode'));
     try {
       const res = await api('/api/member/otp', {
         method: 'POST',
-        body: { accountId: acc.id },
+        body: { accountId: targetAccId },
       });
-      otpByAccount.set(acc.id, res);
+      otpByAccount.set(targetAccId, res);
       if (res.member && member) member = { ...member, ...res.member };
       acc.status = 'active';
       renderSwitcher();
       renderHeaderAndOtp();
-      startCooldown(res.cooldownSeconds || 15);
+      startCooldown(targetAccId, res.cooldownSeconds || 15);
     } catch (err) {
-      renderOtpBoxes(otpBoxes, otpByAccount.get(acc.id)?.code ?? null, false);
+      if (selectedAccountId === targetAccId) {
+        renderOtpBoxes(otpBoxes, otpByAccount.get(targetAccId)?.code ?? null, false);
+      }
       if (err.status === 401) {
         showLogin();
         setFieldError(credentialInput, loginError, err.message);
@@ -259,10 +296,10 @@
         renderSwitcher();
       }
       setNotice(otpNotice, 'error', err.message);
-      if (err.data?.retryAfterSeconds) startCooldown(err.data.retryAfterSeconds);
+      if (err.data?.retryAfterSeconds) startCooldown(targetAccId, err.data.retryAfterSeconds);
     } finally {
       setButtonLoading(fetchBtn, false);
-      if (cooldownRemaining > 0) fetchBtn.disabled = true;
+      syncCooldownUi();
     }
   });
 

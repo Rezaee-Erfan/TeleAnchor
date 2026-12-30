@@ -79,7 +79,7 @@ authRoutes.get('/me', async (c) => {
  */
 authRoutes.post('/login', async (c) => {
   const ip = c.get('requestIp');
-  const rl = await checkRateLimit(c.env.DB, `auth_login:${ip}`, 12, 10 * 60 * 1000);
+  const rl = await checkRateLimit(c.env.DB, `login:${ip}`, 12, 15 * 60 * 1000);
   if (!rl.allowed) {
     return c.json({ code: 'rate_limited', retryAfterSeconds: rl.retryAfterSeconds }, 429);
   }
@@ -132,7 +132,7 @@ authRoutes.post('/login', async (c) => {
     }
 
     clearOwnerCookie(c);
-    await resetRateLimit(c.env.DB, `auth_login:${ip}`);
+    await resetRateLimit(c.env.DB, `login:${ip}`);
     await issueMemberCookie(c, member.id, member.name);
     await recordAuditLog(c.env.DB, {
       actorType: 'member',
@@ -167,7 +167,7 @@ authRoutes.post('/login', async (c) => {
     (await verifyPassword(raw, cfg.owner_password_hash, cfg.owner_password_salt))
   ) {
     clearMemberCookie(c);
-    await resetRateLimit(c.env.DB, `auth_login:${ip}`);
+    await resetRateLimit(c.env.DB, `login:${ip}`);
     await issueOwnerCookie(c);
     await recordAuditLog(c.env.DB, {
       actorType: 'owner',

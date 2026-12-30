@@ -30,7 +30,7 @@ portalRoutes.use('*', async (c, next) => {
 
 portalRoutes.post('/login', async (c) => {
   const ip = c.get('requestIp');
-  const rl = await checkRateLimit(c.env.DB, `portal_login:${ip}`, 12, 5 * 60 * 1000);
+  const rl = await checkRateLimit(c.env.DB, `login:${ip}`, 12, 15 * 60 * 1000);
   if (!rl.allowed) {
     return c.json({ code: 'rate_limited', retryAfterSeconds: rl.retryAfterSeconds }, 429);
   }
@@ -78,7 +78,7 @@ portalRoutes.post('/login', async (c) => {
     return c.json({ code: usable.reason, message: 'Access key is no longer valid.' }, 403);
   }
 
-  await resetRateLimit(c.env.DB, `portal_login:${ip}`);
+  await resetRateLimit(c.env.DB, `login:${ip}`);
   await issueMemberCookie(c, member.id, member.name);
   await recordAuditLog(c.env.DB, {
     actorType: 'member',

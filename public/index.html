@@ -97,11 +97,11 @@
   <!-- Owner Dashboard (shown only when authenticated as Owner) -->
   <main id="owner-dashboard" class="page hidden">
     <nav class="tabs" role="tablist">
-      <button type="button" class="tab-btn active" data-tab="otp" data-i18n="tabOtp">OTP</button>
-      <button type="button" class="tab-btn" data-tab="accounts" data-i18n="tabAccounts">Accounts</button>
-      <button type="button" class="tab-btn" data-tab="team" data-i18n="tabTeam">Team</button>
-      <button type="button" class="tab-btn" data-tab="logs" data-i18n="tabLogs">Logs</button>
-      <button type="button" class="tab-btn" data-tab="settings" data-i18n="tabSettings">Settings</button>
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="otp" data-i18n="tabOtp">OTP</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="accounts" data-i18n="tabAccounts">Accounts</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="team" data-i18n="tabTeam">Team</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="logs" data-i18n="tabLogs">Logs</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="settings" data-i18n="tabSettings">Settings</button>
     </nav>
 
     <div id="dash-notice" class="notice hidden"></div>
@@ -220,7 +220,7 @@
         <form id="update-api-form">
           <div class="field">
             <label class="field-label" for="upd-api-id" data-i18n="apiId">API ID</label>
-            <input id="upd-api-id" class="input mono ltr" type="number" required />
+            <input id="upd-api-id" class="input mono ltr" type="number" inputmode="numeric" required />
           </div>
           <div class="field">
             <label class="field-label" for="upd-api-hash" data-i18n="apiHash">API Hash</label>
@@ -247,9 +247,9 @@
         <input id="acct-label-input" class="input" type="text" maxlength="48" data-i18n-placeholder="accountLabelPlaceholder" placeholder="Support Line" />
       </div>
 
-      <div class="segmented">
-        <button type="button" id="acct-mode-import" class="active" data-i18n="modeImport">Session string</button>
-        <button type="button" id="acct-mode-direct" data-i18n="modeDirect">Phone login</button>
+      <div class="segmented" role="tablist">
+        <button type="button" id="acct-mode-import" role="tab" aria-selected="true" class="active" data-i18n="modeImport">Session string</button>
+        <button type="button" id="acct-mode-direct" role="tab" aria-selected="false" data-i18n="modeDirect">Phone login</button>
       </div>
 
       <details class="guide">
@@ -260,7 +260,7 @@
           </div>
           <div class="field">
             <label class="field-label" for="acct-api-id" data-i18n="apiId">API ID</label>
-            <input id="acct-api-id" class="input mono ltr" type="number" />
+            <input id="acct-api-id" class="input mono ltr" type="number" inputmode="numeric" />
           </div>
           <div class="field" style="margin-bottom:0;">
             <label class="field-label" for="acct-api-hash" data-i18n="apiHash">API Hash</label>
@@ -270,6 +270,7 @@
       </details>
 
       <div id="acct-import-panel">
+        <div class="notice notice-info mono ltr" style="font-size:12px;" data-i18n="importHint">Local helper: node scripts/generate-session.ts</div>
         <div class="field">
           <label class="field-label" for="acct-auth-string" data-i18n="authStringLabel">Auth string</label>
           <textarea id="acct-auth-string" class="textarea ltr" spellcheck="false" data-i18n-placeholder="authStringPlaceholder"></textarea>
@@ -291,14 +292,20 @@
             <input id="acct-code" class="input mono ltr" type="text" inputmode="numeric" style="text-align:center;" />
             <div class="field-hint" data-i18n="codeForwardHint">Type the code directly — forwarding it into Telegram Saved Messages invalidates it.</div>
           </div>
-          <button type="button" id="acct-verify-code" class="btn btn-primary btn-block" data-i18n="verifyCode">Verify &amp; link</button>
+          <div class="row">
+            <button type="button" id="acct-code-back" class="btn btn-secondary" data-i18n="back">Back</button>
+            <button type="button" id="acct-verify-code" class="btn btn-primary" style="flex:1;" data-i18n="verifyCode">Verify &amp; link</button>
+          </div>
         </div>
         <div id="acct-2fa-step" class="hidden">
           <div class="field">
             <label class="field-label" for="acct-2fa" data-i18n="twoFaLabel">2FA password</label>
             <input id="acct-2fa" class="input" type="password" />
           </div>
-          <button type="button" id="acct-verify-2fa" class="btn btn-primary btn-block" data-i18n="submitTwoFa">Verify 2FA</button>
+          <div class="row">
+            <button type="button" id="acct-2fa-back" class="btn btn-secondary" data-i18n="back">Back</button>
+            <button type="button" id="acct-verify-2fa" class="btn btn-primary" style="flex:1;" data-i18n="submitTwoFa">Verify 2FA</button>
+          </div>
         </div>
       </div>
     </div>

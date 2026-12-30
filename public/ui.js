@@ -65,7 +65,9 @@
   function setButtonLoading(btn, loading, label) {
     if (!btn) return;
     if (loading) {
-      btn.dataset.origHtml = btn.innerHTML;
+      if (!btn.dataset.origHtml) {
+        btn.dataset.origHtml = btn.innerHTML;
+      }
       btn.disabled = true;
       btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>${label ? `<span>${label}</span>` : ''}`;
     } else {
@@ -99,11 +101,78 @@
     el.classList.add('hidden');
   }
 
+  let escapeBound = false;
   function bindSheetBackdrops() {
     document.querySelectorAll('.sheet-backdrop').forEach((backdrop) => {
+      if (backdrop.dataset.bound) return;
+      backdrop.dataset.bound = '1';
       backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) backdrop.classList.add('hidden');
+        if (e.target === backdrop) {
+          if (backdrop.id === 'ta-confirm-sheet' && backdrop._resolve) {
+            backdrop._resolve(false);
+            backdrop._resolve = null;
+          }
+          backdrop.classList.add('hidden');
+        }
       });
+    });
+    if (!escapeBound) {
+      escapeBound = true;
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const open = Array.from(document.querySelectorAll('.sheet-backdrop:not(.hidden)'));
+        const top = open[open.length - 1];
+        if (!top) return;
+        if (top.id === 'ta-confirm-sheet' && top._resolve) {
+          top._resolve(false);
+          top._resolve = null;
+        }
+        top.classList.add('hidden');
+      });
+    }
+  }
+
+  function confirmSheet(message, options = {}) {
+    const confirmLabel = options.confirmLabel || 'Confirm';
+    const cancelLabel = options.cancelLabel || 'Cancel';
+    const danger = options.danger !== false;
+    let backdrop = document.getElementById('ta-confirm-sheet');
+    if (!backdrop) {
+      backdrop = document.createElement('div');
+      backdrop.id = 'ta-confirm-sheet';
+      backdrop.className = 'sheet-backdrop hidden';
+      backdrop.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" style="max-width:380px;">
+        <div class="sheet-handle"></div>
+        <p id="ta-confirm-msg" style="margin:0 0 18px; font-size:14.5px; color:var(--text-primary);"></p>
+        <div class="row">
+          <button type="button" id="ta-confirm-cancel" class="btn btn-secondary" style="flex:1;"></button>
+          <button type="button" id="ta-confirm-ok" class="btn btn-danger" style="flex:1;"></button>
+        </div>
+      </div>`;
+      document.body.appendChild(backdrop);
+      bindSheetBackdrops();
+    }
+    const msgEl = backdrop.querySelector('#ta-confirm-msg');
+    const cancelBtn = backdrop.querySelector('#ta-confirm-cancel');
+    const okBtn = backdrop.querySelector('#ta-confirm-ok');
+    msgEl.textContent = message;
+    cancelBtn.textContent = cancelLabel;
+    okBtn.textContent = confirmLabel;
+    okBtn.className = `btn ${danger ? 'btn-danger' : 'btn-primary'}`;
+    okBtn.style.flex = '1';
+
+    return new Promise((resolve) => {
+      if (backdrop._resolve) backdrop._resolve(false);
+      const finish = (val) => {
+        backdrop._resolve = null;
+        backdrop.classList.add('hidden');
+        resolve(val);
+      };
+      backdrop._resolve = resolve;
+      cancelBtn.onclick = () => finish(false);
+      okBtn.onclick = () => finish(true);
+      backdrop.classList.remove('hidden');
+      okBtn.focus();
     });
   }
 
@@ -125,18 +194,19 @@
   }
 
   // Signature 5/6-box OTP renderer
-  function renderOtpBoxes(containerEl, code, loading) {
+  function renderOtpBoxes(containerEl, code, loading, skeletonLen) {
     if (!containerEl) return;
     if (loading) {
-      containerEl.style.gridTemplateColumns = 'repeat(5, 1fr)';
-      containerEl.innerHTML = Array.from({ length: 5 })
+      const count = skeletonLen === 6 ? 6 : 5;
+      containerEl.style.gridTemplateColumns = `repeat(${count}, minmax(0, 1fr))`;
+      containerEl.innerHTML = Array.from({ length: count })
         .map(() => '<div class="otp-cell skeleton" aria-hidden="true"></div>')
         .join('');
       return;
     }
     const valid = typeof code === 'string' && /^\d{5,6}$/.test(code);
     const digits = valid ? code.split('') : ['—', '—', '—', '—', '—'];
-    containerEl.style.gridTemplateColumns = `repeat(${digits.length}, 1fr)`;
+    containerEl.style.gridTemplateColumns = `repeat(${digits.length}, minmax(0, 1fr))`;
     containerEl.innerHTML = digits
       .map((d) => `<div class="otp-cell${valid ? ' filled' : ''}">${d}</div>`)
       .join('');
@@ -179,6 +249,7 @@
     openSheet,
     closeSheet,
     bindSheetBackdrops,
+    confirmSheet,
     toast,
     renderOtpBoxes,
     copyWithMorph,

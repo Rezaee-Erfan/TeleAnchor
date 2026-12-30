@@ -385,9 +385,9 @@ export function computeWarmupStatus(
 
 export function toAccountOwnerView(
   row: TelegramAccountRecord,
-  nowMs = Date.now()
+  options?: { nowMs?: number }
 ): TelegramAccountOwnerView {
-  const warmup = computeWarmupStatus(row.session_created_at, row.created_at, nowMs);
+  const warmup = computeWarmupStatus(row.session_created_at, row.created_at, options?.nowMs);
   return {
     id: row.id,
     label: row.label,
@@ -413,8 +413,9 @@ export function toAccountMemberView(
     session_created_at?: string | null;
     created_at?: string;
   },
-  nowMs = Date.now()
+  options?: { nowMs?: number }
 ): TelegramAccountMemberView {
+  const nowMs = options?.nowMs ?? Date.now();
   const warmup = computeWarmupStatus(
     row.session_created_at ?? null,
     row.created_at ?? new Date(nowMs).toISOString(),
@@ -512,8 +513,8 @@ export async function updateAccountSession(
       .prepare(
         `UPDATE telegram_accounts
          SET label = ?,
-             api_id_enc = COALESCE(?, api_id_enc),
-             api_hash_enc = COALESCE(?, api_hash_enc),
+             api_id_enc = ?,
+             api_hash_enc = ?,
              auth_string_enc = ?,
              display_name = ?,
              username = ?,
@@ -547,8 +548,8 @@ export async function updateAccountSession(
   await db
     .prepare(
       `UPDATE telegram_accounts
-       SET api_id_enc = COALESCE(?, api_id_enc),
-           api_hash_enc = COALESCE(?, api_hash_enc),
+       SET api_id_enc = ?,
+           api_hash_enc = ?,
            auth_string_enc = ?,
            display_name = ?,
            username = ?,

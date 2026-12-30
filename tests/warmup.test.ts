@@ -72,13 +72,13 @@ describe('session warm-up status calculation', () => {
       created_at: freshImport,
     });
 
-    const ownerView = toAccountOwnerView(record, NOW_MS);
+    const ownerView = toAccountOwnerView(record, { nowMs: NOW_MS });
     assert.equal(ownerView.sessionCreatedAt, tenDaysAgo);
     assert.equal(ownerView.warmupStatus, 'ready');
     assert.equal(ownerView.warmupRemainingSeconds, 0);
     assert.equal(ownerView.sessionAgeSeconds, 10 * 86_400);
 
-    const memberView = toAccountMemberView(record, NOW_MS);
+    const memberView = toAccountMemberView(record, { nowMs: NOW_MS });
     assert.deepEqual(memberView, {
       id: 'acc-1',
       label: 'Primary',
@@ -90,7 +90,7 @@ describe('session warm-up status calculation', () => {
   it('falls back to D1 created_at when session_created_at is null or invalid', () => {
     const thirtyHoursAgo = new Date(NOW_MS - 30 * 3600 * 1000).toISOString();
     const nullRecord = makeRecord({ session_created_at: null, created_at: thirtyHoursAgo });
-    const nullInfo = toAccountOwnerView(nullRecord, NOW_MS);
+    const nullInfo = toAccountOwnerView(nullRecord, { nowMs: NOW_MS });
     assert.equal(nullInfo.sessionCreatedAt, null);
     assert.equal(nullInfo.warmupStatus, 'verifying');
     assert.equal(nullInfo.sessionAgeSeconds, 30 * 3600);
@@ -104,7 +104,7 @@ describe('session warm-up status calculation', () => {
     const twoHoursAgo = new Date(NOW_MS - 2 * 3600 * 1000).toISOString();
     const memberView = toAccountMemberView(
       makeRecord({ session_created_at: twoHoursAgo, created_at: twoHoursAgo }),
-      NOW_MS
+      { nowMs: NOW_MS }
     );
     assert.deepEqual(Object.keys(memberView).sort(), [
       'id',
@@ -113,5 +113,23 @@ describe('session warm-up status calculation', () => {
       'warmupStatus',
     ]);
     assert.equal(memberView.warmupStatus, 'warming');
+  });
+
+  it('computes independent warm-up status for multiple accounts mapped together', () => {
+    const threeDaysAgo = new Date(Date.now() - 3 * 86_400 * 1000).toISOString();
+    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const accounts = [
+      makeRecord({ id: 'old', session_created_at: null, created_at: threeDaysAgo }),
+      makeRecord({ id: 'new', session_created_at: twoMinutesAgo, created_at: twoMinutesAgo }),
+    ];
+
+    const views = accounts.map((a) => toAccountOwnerView(a));
+    assert.equal(views[0].warmupStatus, 'ready');
+    assert.equal(views[0].warmupRemainingSeconds, 0);
+    assert.ok(views[0].sessionAgeSeconds >= 3 * 86_400 - 5);
+
+    assert.equal(views[1].warmupStatus, 'warming');
+    assert.ok(views[1].warmupRemainingSeconds > 86_000);
+    assert.ok(views[1].sessionAgeSeconds < 300);
   });
 });

@@ -114,7 +114,7 @@ function parseOptionalApi(body: Record<string, unknown>): {
 
 ownerRoutes.post('/login', async (c) => {
   const ip = c.get('requestIp');
-  const rl = await checkRateLimit(c.env.DB, `owner_login:${ip}`, 8, 15 * 60 * 1000);
+  const rl = await checkRateLimit(c.env.DB, `login:${ip}`, 12, 15 * 60 * 1000);
   if (!rl.allowed) {
     return c.json({ code: 'rate_limited', retryAfterSeconds: rl.retryAfterSeconds }, 429);
   }
@@ -150,7 +150,7 @@ ownerRoutes.post('/login', async (c) => {
     return c.json({ code: 'invalid_credentials', message: 'Invalid password.' }, 401);
   }
 
-  await resetRateLimit(c.env.DB, `owner_login:${ip}`);
+  await resetRateLimit(c.env.DB, `login:${ip}`);
   await issueOwnerCookie(c);
   await recordAuditLog(c.env.DB, {
     actorType: 'owner',
@@ -183,8 +183,9 @@ ownerRoutes.get('/overview', async (c) => {
     listMembers(c.env.DB),
   ]);
 
+  const nowMs = Date.now();
   return c.json({
-    accounts: accounts.map(toAccountOwnerView),
+    accounts: accounts.map((a) => toAccountOwnerView(a, { nowMs })),
     encryptionKeySource: keyInfo.source,
     memberStats: {
       total: members.length,
@@ -199,7 +200,8 @@ ownerRoutes.get('/overview', async (c) => {
 
 ownerRoutes.get('/accounts', async (c) => {
   const accounts = await listAccounts(c.env.DB);
-  return c.json({ accounts: accounts.map(toAccountOwnerView) });
+  const nowMs = Date.now();
+  return c.json({ accounts: accounts.map((a) => toAccountOwnerView(a, { nowMs })) });
 });
 
 ownerRoutes.post('/accounts/import', async (c) => {
@@ -802,19 +804,24 @@ ownerRoutes.patch('/members/:id', async (c) => {
       ? body.name.trim().slice(0, 64)
       : existing.name;
 
+  // Validate accountIds BEFORE mutating members so invalid requests never cause partial writes.
+  let validAccountIds: string[] | null = null;
+  if (Array.isArray(body.accountIds)) {
+    validAccountIds = await filterExistingAccountIds(
+      c.env.DB,
+      body.accountIds.filter((x): x is string => typeof x === 'string')
+    );
+    if (validAccountIds.length === 0) {
+      return c.json({ code: 'accounts_required', message: 'Assign at least one account.' }, 400);
+    }
+  }
+
   await c.env.DB.prepare('UPDATE members SET is_active = ?, name = ? WHERE id = ?')
     .bind(nextActive, nextName, id)
     .run();
 
-  if (Array.isArray(body.accountIds)) {
-    const validIds = await filterExistingAccountIds(
-      c.env.DB,
-      body.accountIds.filter((x): x is string => typeof x === 'string')
-    );
-    if (validIds.length === 0) {
-      return c.json({ code: 'accounts_required', message: 'Assign at least one account.' }, 400);
-    }
-    await setMemberAccounts(c.env.DB, id, validIds);
+  if (validAccountIds) {
+    await setMemberAccounts(c.env.DB, id, validAccountIds);
   }
 
   const updated = (await getMemberById(c.env.DB, id)) as MemberRecord;

@@ -7,6 +7,7 @@
     openSheet,
     closeSheet,
     bindSheetBackdrops,
+    confirmSheet,
     toast,
     renderOtpBoxes,
     copyWithMorph,
@@ -39,10 +40,24 @@
   let encryptionKeySource = 'db';
   let selectedAccountId = null;
   let otpByAccount = new Map();
+  let cooldownUntilByAccount = new Map();
+  let cooldownTotalByAccount = new Map();
   let cooldownTimer = null;
-  let cooldownRemaining = 0;
-  let cooldownTotal = 15;
   let ageTimer = null;
+
+  function getAccountCooldownRemaining(accountId) {
+    if (!accountId) return 0;
+    const until = cooldownUntilByAccount.get(accountId) || 0;
+    return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  }
+
+  function hasAnyActiveCooldown() {
+    const now = Date.now();
+    for (const until of cooldownUntilByAccount.values()) {
+      if (until > now) return true;
+    }
+    return false;
+  }
 
   let relinkAccountId = null;
   let loginFlowId = null;
@@ -81,7 +96,11 @@
 
   function switchTab(name) {
     setNotice(dashNotice, '', '');
-    tabBtns.forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+    tabBtns.forEach((b) => {
+      const isActive = b.dataset.tab === name;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-selected', String(isActive));
+    });
     for (const [k, el] of Object.entries(tabSections)) {
       el.classList.toggle('hidden', k !== name);
     }
@@ -123,15 +142,16 @@
 
   function renderOtpAge() {
     const ageEl = document.getElementById('owner-otp-age');
+    const rem = getAccountCooldownRemaining(selectedAccountId);
     const current = otpByAccount.get(selectedAccountId);
     if (!current) {
-      ageEl.textContent = cooldownRemaining > 0 ? t('cooldownLabel', { n: cooldownRemaining }) : '';
+      ageEl.textContent = rem > 0 ? t('cooldownLabel', { n: rem }) : '';
       return;
     }
     const age = Math.max(0, Math.floor(Date.now() / 1000) - current.receivedAt);
     const parts = [`${t('receivedLabel')}: ${formatRelativeAge(age)}`];
     if (current.cached) parts.push(t('cachedBadge'));
-    if (cooldownRemaining > 0) parts.push(t('cooldownLabel', { n: cooldownRemaining }));
+    if (rem > 0) parts.push(t('cooldownLabel', { n: rem }));
     ageEl.textContent = parts.join(' · ');
   }
 
@@ -158,6 +178,28 @@
     banner.innerHTML = `${icon('clock', 'icon-sm')}<span>${escapeHtml(t('warmupVerifyingBody'))}</span>`;
   }
 
+  function syncOwnerCooldownUi() {
+    const wrap = document.getElementById('owner-otp-progress');
+    const bar = document.getElementById('owner-otp-progress-bar');
+    const fetchBtn = document.getElementById('owner-fetch-otp-btn');
+    const acc = getSelectedAccount();
+    if (!acc) {
+      wrap.classList.add('hidden');
+      fetchBtn.disabled = true;
+      return;
+    }
+    const rem = getAccountCooldownRemaining(acc.id);
+    if (rem <= 0) {
+      wrap.classList.add('hidden');
+      if (!fetchBtn.dataset.origHtml) fetchBtn.disabled = false;
+      return;
+    }
+    const total = Math.max(1, cooldownTotalByAccount.get(acc.id) || 15);
+    wrap.classList.remove('hidden');
+    bar.style.width = `${Math.max(0, Math.min(100, (rem / total) * 100))}%`;
+    fetchBtn.disabled = true;
+  }
+
   function renderOtpTab() {
     renderOtpSwitcher();
     const acc = getSelectedAccount();
@@ -166,7 +208,6 @@
     const chipEl = document.getElementById('otp-status-chip');
     const boxesEl = document.getElementById('owner-otp-boxes');
     const uniqueHint = document.getElementById('owner-unique-hint');
-    const fetchBtn = document.getElementById('owner-fetch-otp-btn');
 
     if (!acc) {
       titleEl.textContent = t('noAccounts');
@@ -177,11 +218,10 @@
       renderOtpBoxes(boxesEl, null, false);
       ownerCopyBtn.classList.add('hidden');
       uniqueHint.classList.add('hidden');
-      fetchBtn.disabled = true;
+      syncOwnerCooldownUi();
       return;
     }
 
-    fetchBtn.disabled = cooldownRemaining > 0;
     titleEl.textContent = acc.label;
     metaEl.textContent = [acc.displayName, acc.maskedPhone].filter(Boolean).join(' · ');
     const ok = acc.sessionStatus === 'active';
@@ -199,49 +239,44 @@
       ownerCopyBtn.classList.add('hidden');
       uniqueHint.classList.add('hidden');
     }
+    syncOwnerCooldownUi();
     renderOtpAge();
   }
 
-  function startOwnerCooldown(seconds) {
-    clearInterval(cooldownTimer);
-    cooldownTotal = Math.max(1, seconds);
-    cooldownRemaining = seconds;
-    const wrap = document.getElementById('owner-otp-progress');
-    const bar = document.getElementById('owner-otp-progress-bar');
-    const fetchBtn = document.getElementById('owner-fetch-otp-btn');
-    wrap.classList.remove('hidden');
-    fetchBtn.disabled = true;
-
-    const tick = () => {
-      if (cooldownRemaining <= 0) {
-        clearInterval(cooldownTimer);
-        wrap.classList.add('hidden');
-        fetchBtn.disabled = false;
+  function startOwnerCooldown(accountId, seconds) {
+    if (!accountId || seconds <= 0) return;
+    cooldownTotalByAccount.set(accountId, Math.max(1, seconds));
+    cooldownUntilByAccount.set(accountId, Date.now() + seconds * 1000);
+    syncOwnerCooldownUi();
+    renderOtpAge();
+    if (!cooldownTimer) {
+      cooldownTimer = setInterval(() => {
+        syncOwnerCooldownUi();
         renderOtpAge();
-        return;
-      }
-      bar.style.width = `${Math.max(0, Math.min(100, (cooldownRemaining / cooldownTotal) * 100))}%`;
-      renderOtpAge();
-      cooldownRemaining -= 1;
-    };
-    tick();
-    cooldownTimer = setInterval(tick, 1000);
+        if (!hasAnyActiveCooldown()) {
+          clearInterval(cooldownTimer);
+          cooldownTimer = null;
+        }
+      }, 1000);
+    }
   }
 
   document.getElementById('owner-fetch-otp-btn').addEventListener('click', async (e) => {
     const acc = getSelectedAccount();
     if (!acc) return;
+    const targetAccId = acc.id;
     const btn = e.currentTarget;
     const boxesEl = document.getElementById('owner-otp-boxes');
+    const prevCode = otpByAccount.get(targetAccId)?.code;
     setNotice(dashNotice, '', '');
-    renderOtpBoxes(boxesEl, null, true);
+    renderOtpBoxes(boxesEl, null, true, prevCode?.length);
     ownerCopyBtn.classList.add('hidden');
     setButtonLoading(btn, true, t('fetchingCode'));
     try {
-      const res = await api(`/api/owner/accounts/${encodeURIComponent(acc.id)}/otp`, {
+      const res = await api(`/api/owner/accounts/${encodeURIComponent(targetAccId)}/otp`, {
         method: 'POST',
       });
-      otpByAccount.set(acc.id, res);
+      otpByAccount.set(targetAccId, res);
       acc.sessionStatus = 'active';
       renderOtpTab();
       if (res.debug?.newerUnparsedMessageAt) {
@@ -251,18 +286,20 @@
           t('newerUnparsedWarning', { t: formatTimestamp(res.debug.newerUnparsedMessageAt) })
         );
       }
-      startOwnerCooldown(res.cooldownSeconds || 15);
+      startOwnerCooldown(targetAccId, res.cooldownSeconds || 15);
     } catch (err) {
-      renderOtpBoxes(boxesEl, otpByAccount.get(acc.id)?.code ?? null, false);
+      if (selectedAccountId === targetAccId) {
+        renderOtpBoxes(boxesEl, otpByAccount.get(targetAccId)?.code ?? null, false);
+      }
       if (err.data?.code === 'session_expired') {
         acc.sessionStatus = 'expired';
         renderOtpTab();
       }
       setNotice(dashNotice, 'error', err.message);
-      if (err.data?.retryAfterSeconds) startOwnerCooldown(err.data.retryAfterSeconds);
+      if (err.data?.retryAfterSeconds) startOwnerCooldown(targetAccId, err.data.retryAfterSeconds);
     } finally {
       setButtonLoading(btn, false);
-      if (cooldownRemaining > 0) btn.disabled = true;
+      syncOwnerCooldownUi();
     }
   });
 
@@ -311,7 +348,7 @@
       .map((a) => {
         const dot = a.sessionStatus === 'active' ? 'dot-ok' : a.sessionStatus === 'expired' ? 'dot-danger' : 'dot-warn';
         const initials = (a.label || 'TG').slice(0, 2).toUpperCase();
-        return `<div class="list-row">
+        return `<div class="list-row list-row-wrap">
           <div class="list-leading list-leading-accent">${escapeHtml(initials)}</div>
           <div class="list-body">
             <div class="list-primary">
@@ -385,7 +422,11 @@
 
     el.querySelectorAll('[data-del-acc]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        if (!confirm(t('confirmDeleteAccount', { name: btn.dataset.label }))) return;
+        const ok = await confirmSheet(t('confirmDeleteAccount', { name: btn.dataset.label }), {
+          confirmLabel: t('delete'),
+          cancelLabel: t('cancel'),
+        });
+        if (!ok) return;
         setButtonLoading(btn, true);
         try {
           await api(`/api/owner/accounts/${encodeURIComponent(btn.dataset.delAcc)}`, { method: 'DELETE' });
@@ -410,7 +451,9 @@
     setNotice(acctSheetNotice, '', '');
     const isImp = mode === 'import';
     acctModeImport.classList.toggle('active', isImp);
+    acctModeImport.setAttribute('aria-selected', String(isImp));
     acctModeDirect.classList.toggle('active', !isImp);
+    acctModeDirect.setAttribute('aria-selected', String(!isImp));
     acctImportPanel.classList.toggle('hidden', !isImp);
     acctDirectPanel.classList.toggle('hidden', isImp);
   }
@@ -499,6 +542,18 @@
       setButtonLoading(btn, false);
     }
   });
+
+  function resetDirectAccountSteps() {
+    loginFlowId = null;
+    setNotice(acctSheetNotice, '', '');
+    document.getElementById('acct-code').value = '';
+    document.getElementById('acct-2fa').value = '';
+    document.getElementById('acct-phone-step').classList.remove('hidden');
+    document.getElementById('acct-code-step').classList.add('hidden');
+    document.getElementById('acct-2fa-step').classList.add('hidden');
+  }
+  document.getElementById('acct-code-back').addEventListener('click', resetDirectAccountSteps);
+  document.getElementById('acct-2fa-back').addEventListener('click', resetDirectAccountSteps);
 
   document.getElementById('acct-verify-code').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -615,7 +670,11 @@
 
       listEl.querySelectorAll('[data-kill-hash]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          if (!confirm(t('confirmTerminateOne', { device: btn.dataset.device }))) return;
+          const ok = await confirmSheet(t('confirmTerminateOne', { device: btn.dataset.device }), {
+            confirmLabel: t('terminate'),
+            cancelLabel: t('cancel'),
+          });
+          if (!ok) return;
           setButtonLoading(btn, true);
           try {
             await api(
@@ -630,6 +689,8 @@
           }
         });
       });
+      // Refresh accounts so backfilled Telegram session_created_at updates warm-up banners/chips immediately.
+      loadOverview();
     } catch (err) {
       listEl.innerHTML = '';
       setNotice(noticeEl, 'error', err.message);
@@ -649,7 +710,11 @@
   document.getElementById('close-devices-sheet').addEventListener('click', () => closeSheet('devices-sheet'));
   document.getElementById('kill-others-btn').addEventListener('click', async (e) => {
     if (!devicesTargetAccountId) return;
-    if (!confirm(t('confirmTerminateOthers'))) return;
+    const ok = await confirmSheet(t('confirmTerminateOthers'), {
+      confirmLabel: t('terminateOthers'),
+      cancelLabel: t('cancel'),
+    });
+    if (!ok) return;
     const btn = e.currentTarget;
     setButtonLoading(btn, true, t('terminateOthers'));
     try {
@@ -705,7 +770,7 @@
       .map((m) => {
         const uses = m.maxUses !== null ? `${m.usedCount}/${m.maxUses}` : `${m.usedCount}`;
         const accNames = (m.accountIds || []).map((id) => accLabelMap.get(id)).filter(Boolean);
-        return `<div class="list-row">
+        return `<div class="list-row list-row-wrap">
           <div class="list-leading">${icon('key', 'icon-sm')}</div>
           <div class="list-body">
             <div class="list-primary">
@@ -768,7 +833,11 @@
 
     el.querySelectorAll('[data-del-member]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        if (!confirm(t('confirmDeleteMember', { name: btn.dataset.name }))) return;
+        const ok = await confirmSheet(t('confirmDeleteMember', { name: btn.dataset.name }), {
+          confirmLabel: t('delete'),
+          cancelLabel: t('cancel'),
+        });
+        if (!ok) return;
         setButtonLoading(btn, true);
         try {
           await api(`/api/owner/members/${encodeURIComponent(btn.dataset.delMember)}`, { method: 'DELETE' });

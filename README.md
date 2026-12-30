@@ -105,12 +105,15 @@ npm run dev            # Local Workers dev server
 
 ## Releasing a New Version
 
-Tag a semantic version and push it to trigger `.github/workflows/release.yml`, which builds, verifies, checksums, and attaches `teleanchor-worker.mjs` and `teleanchor-worker.mjs.sha256` to the GitHub Release. The [TeleAnchor Installer](https://teleanchor-installer.rezaee-e2002.workers.dev/) pulls `teleanchor-worker.mjs` directly from the latest GitHub Release.
+Releases are built and published **locally** with zero GitHub Actions jobs or runners. Running `npm run release` type-checks, runs all tests, builds `dist/teleanchor-worker.mjs` and `dist/teleanchor-worker.mjs.sha256`, pushes the tag, and uploads both assets directly to GitHub Releases via the REST API (when `GITHUB_TOKEN` / `GH_TOKEN` is set). The [TeleAnchor Installer](https://teleanchor-installer.rezaee-e2002.workers.dev/) pulls `teleanchor-worker.mjs` directly from the latest GitHub Release.
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+# Optional: set a fine-grained PAT with Contents: Read and write for automatic upload
+$env:GITHUB_TOKEN = "github_pat_..."
+npm run release -- v2.0.6
 ```
+
+Without `GITHUB_TOKEN`, the script still builds and verifies both files in `dist/` and prints the direct GitHub URL to drag-and-drop them onto the release in a few seconds.
 
 ---
 

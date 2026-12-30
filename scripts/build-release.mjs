@@ -23,6 +23,7 @@ const GENERATED_FILE = path.join(GENERATED_DIR, 'embedded-assets.ts');
 const STUB_EMBEDDED_FILE = path.resolve(ROOT, 'src', 'services', 'embedded-assets.ts');
 const DIST_DIR = path.join(ROOT, 'dist');
 const OUT_FILE = path.join(DIST_DIR, 'teleanchor-worker.mjs');
+const SHA_FILE = path.join(DIST_DIR, 'teleanchor-worker.mjs.sha256');
 const MAX_GZIP_BYTES = 2.5 * 1024 * 1024; // 2.5 MB
 
 const MIME_MAP = new Map([
@@ -233,6 +234,8 @@ async function main() {
   const bundleBuffer = await fs.readFile(OUT_FILE);
   const rawBytes = bundleBuffer.byteLength;
   const gzipBytes = gzipSync(bundleBuffer, { level: 9 }).byteLength;
+  const sha256 = createHash('sha256').update(bundleBuffer).digest('hex');
+  await fs.writeFile(SHA_FILE, `${sha256}  teleanchor-worker.mjs\n`, 'utf8');
 
   // Verify valid ESM with both `default.fetch` and `default.scheduled`
   const mod = await import(`${pathToFileURL(OUT_FILE).href}?t=${Date.now()}`);
@@ -246,6 +249,8 @@ async function main() {
   console.log('');
   console.log(`Embedded assets:   ${assetCount} files`);
   console.log(`Output bundle:     dist/teleanchor-worker.mjs`);
+  console.log(`Checksum file:     dist/teleanchor-worker.mjs.sha256`);
+  console.log(`SHA-256:           ${sha256}`);
   console.log(`Uncompressed size: ${formatSize(rawBytes)} (${rawBytes} bytes)`);
   console.log(`Gzipped size:      ${formatSize(gzipBytes)} (${gzipBytes} bytes)`);
   console.log(`Exports verified:  default.fetch (function), default.scheduled (function)`);

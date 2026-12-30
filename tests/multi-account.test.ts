@@ -52,13 +52,21 @@ function createMockD1() {
         }
         if (normalized.includes('FROM telegram_accounts ta INNER JOIN member_accounts ma')) {
           const [mid] = bindings as [string];
-          const results: Array<{ id: string; label: string; session_status: string }> = [];
+          const results: Array<{
+            id: string;
+            label: string;
+            session_status: string;
+            session_created_at: string | null;
+            created_at: string;
+          }> = [];
           for (const acc of telegramAccounts.values()) {
             if (memberAccounts.has(`${mid}|${acc.id}`)) {
               results.push({
                 id: acc.id,
                 label: acc.label,
                 session_status: acc.session_status,
+                session_created_at: acc.session_created_at,
+                created_at: acc.created_at,
               });
             }
           }
@@ -91,6 +99,7 @@ function createMockD1() {
             masked_phone: maskedPhone,
             user_id: userId,
             session_status: sessionStatus,
+            session_created_at: null,
             last_ping_at: lastPingAt,
             last_otp_code_enc: null,
             last_otp_received_at: 0,
@@ -185,11 +194,12 @@ describe('multi-account migration and scoping', () => {
       masked_phone: '+141••••••99',
       user_id: '100',
       session_status: 'active',
+      session_created_at: null,
       last_ping_at: null,
       last_otp_code_enc: null,
       last_otp_received_at: 0,
       last_otp_fetched_at: 0,
-      created_at: '2026-12-25T00:00:00Z',
+      created_at: '2025-01-01T00:00:00Z',
     });
     mock.telegramAccounts.set('a2', {
       id: 'a2',
@@ -202,11 +212,12 @@ describe('multi-account migration and scoping', () => {
       masked_phone: '+447••••••88',
       user_id: '200',
       session_status: 'expired',
+      session_created_at: null,
       last_ping_at: null,
       last_otp_code_enc: null,
       last_otp_received_at: 0,
       last_otp_fetched_at: 0,
-      created_at: '2026-12-25T01:00:00Z',
+      created_at: '2025-01-01T01:00:00Z',
     });
     mock.memberAccounts.add('m1|a1');
 
@@ -214,15 +225,27 @@ describe('multi-account migration and scoping', () => {
     assert.equal(await memberHasAccountAccess(mock.db, 'm1', 'a2'), false);
 
     const minimal = await getMemberAccountsMinimal(mock.db, 'm1');
-    assert.deepEqual(minimal, [{ id: 'a1', label: 'Support Line', status: 'active' }]);
+    assert.deepEqual(minimal, [
+      { id: 'a1', label: 'Support Line', status: 'active', warmupStatus: 'ready' },
+    ]);
     assert.equal('maskedPhone' in minimal[0], false);
     assert.equal('username' in minimal[0], false);
+    assert.equal('sessionCreatedAt' in minimal[0], false);
+    assert.equal('sessionAgeSeconds' in minimal[0], false);
+    assert.equal('warmupRemainingSeconds' in minimal[0], false);
+    assert.equal('createdAt' in minimal[0], false);
 
     const ownerView = toAccountOwnerView(mock.telegramAccounts.get('a2')!);
     assert.equal(ownerView.hasCustomApi, true);
     assert.equal(ownerView.sessionStatus, 'expired');
+    assert.equal(ownerView.warmupStatus, 'ready');
 
     const memberView = toAccountMemberView(mock.telegramAccounts.get('a1')!);
-    assert.deepEqual(Object.keys(memberView).sort(), ['id', 'label', 'status']);
+    assert.deepEqual(Object.keys(memberView).sort(), [
+      'id',
+      'label',
+      'status',
+      'warmupStatus',
+    ]);
   });
 });

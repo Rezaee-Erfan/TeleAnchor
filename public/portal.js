@@ -17,6 +17,8 @@
   const memberMetaEl = document.getElementById('member-meta');
   const statusChip = document.getElementById('account-status-chip');
   const otpNotice = document.getElementById('otp-notice');
+  const memberWarmupBanner = document.getElementById('member-warmup-banner');
+  const memberUniqueHint = document.getElementById('member-unique-hint');
   const otpBoxes = document.getElementById('otp-boxes');
   const progressWrap = document.getElementById('otp-progress-wrap');
   const progressBar = document.getElementById('otp-progress-bar');
@@ -112,13 +114,23 @@
     statusChip.innerHTML = `<span class="status-dot ${ok ? 'dot-ok' : 'dot-danger'}"></span><span>${escapeHtml(t(acc.status))}</span>`;
     setNotice(otpNotice, ok ? '' : 'warn', ok ? '' : t('accountExpiredNote'));
 
+    if (acc.warmupStatus === 'warming') {
+      memberWarmupBanner.className = 'warmup-banner';
+      memberWarmupBanner.innerHTML = `${icon('clock', 'icon-sm')}<span>${escapeHtml(t('warmupMemberHint'))}</span>`;
+    } else {
+      memberWarmupBanner.className = 'warmup-banner hidden';
+      memberWarmupBanner.innerHTML = '';
+    }
+
     const currentOtp = otpByAccount.get(acc.id);
     if (currentOtp) {
       renderOtpBoxes(otpBoxes, currentOtp.code, false);
       copyBtn.classList.remove('hidden');
+      memberUniqueHint.classList.remove('hidden');
     } else {
       renderOtpBoxes(otpBoxes, null, false);
       copyBtn.classList.add('hidden');
+      memberUniqueHint.classList.add('hidden');
     }
     renderOtpAge();
   }

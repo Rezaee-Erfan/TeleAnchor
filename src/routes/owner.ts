@@ -241,7 +241,7 @@ ownerRoutes.post('/accounts/import', async (c) => {
       apiHash = globalApi.apiHash;
     }
 
-    const meta = await validateAndInspectAuthString({
+    const { meta, sessionCreatedAt } = await validateAndInspectAuthString({
       apiId: apiId!,
       apiHash: apiHash!,
       authString,
@@ -255,6 +255,7 @@ ownerRoutes.post('/accounts/import', async (c) => {
       storeCustomApi: customApi.hasCustom,
       authString,
       meta,
+      sessionCreatedAt,
       targetAccountId,
     });
 
@@ -383,6 +384,7 @@ ownerRoutes.post('/accounts/login/verify', async (c) => {
 
     let authString: string;
     let meta;
+    let sessionCreatedAt: string | null;
 
     if (state.stage === 'awaiting_code') {
       if (!code) {
@@ -405,6 +407,7 @@ ownerRoutes.post('/accounts/login/verify', async (c) => {
       }
       authString = outcome.authString;
       meta = outcome.meta;
+      sessionCreatedAt = outcome.sessionCreatedAt;
     } else {
       if (!password) {
         return c.json({ code: 'invalid_2fa_password', message: '2FA password required.' }, 400);
@@ -412,6 +415,7 @@ ownerRoutes.post('/accounts/login/verify', async (c) => {
       const outcome = await verifyDirectLogin2FAStep(state, password);
       authString = outcome.authString;
       meta = outcome.meta;
+      sessionCreatedAt = outcome.sessionCreatedAt;
     }
 
     const label = sanitizeLabel(state.label, meta.firstName || 'Telegram Account');
@@ -422,6 +426,7 @@ ownerRoutes.post('/accounts/login/verify', async (c) => {
       storeCustomApi: Boolean(state.hasCustomApi),
       authString,
       meta,
+      sessionCreatedAt,
       targetAccountId: state.targetAccountId,
     });
     await deleteTempStateByPrefix(c.env.DB, `${LOGIN_FLOW_PREFIX}${flowId}`);

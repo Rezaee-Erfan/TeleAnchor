@@ -20,6 +20,7 @@ import {
   getAccountById,
   getConfigs,
   resolveEncryptionKey,
+  setAccountSessionCreatedAt,
   setAccountStatus,
   setConfigs,
   updateAccountMetaAndPing,
@@ -240,15 +241,38 @@ async function withConnectedClient<T>(
   }
 }
 
+function extractCurrentSessionCreatedAtFromList(
+  sessions: ReadonlyArray<{ isCurrent: boolean; id: string; date: number }>
+): string | null {
+  const current = sessions.find((s) => s.isCurrent) ?? sessions.find((s) => s.id === '0');
+  if (!current || typeof current.date !== 'number' || !Number.isFinite(current.date) || current.date <= 0) {
+    return null;
+  }
+  return new Date(Math.floor(current.date) * 1000).toISOString();
+}
+
 /**
- * Operation 1: Verify an imported MTKruto auth string and return metadata.
+ * Best-effort lookup of the current authorization's real creation time (`date_created`).
+ * Never throws so transient failures do not block login or health pings.
+ */
+async function fetchCurrentSessionCreatedAt(client: Client): Promise<string | null> {
+  try {
+    const sessions = await client.getAuthorizationSessions();
+    return extractCurrentSessionCreatedAtFromList(sessions);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Operation 1: Verify an imported MTKruto auth string and return metadata + real session creation date.
  * Used during Setup Wizard Mode 1 and Owner re-link flow.
  */
 export async function validateAndInspectAuthString(params: {
   apiId: number;
   apiHash: string;
   authString: string;
-}): Promise<TelegramAccountMeta> {
+}): Promise<{ meta: TelegramAccountMeta; sessionCreatedAt: string | null }> {
   const trimmed = params.authString.trim();
   if (trimmed.length < 16) {
     throw new TelegramServiceError('invalid_auth_string', 'Auth string is too short.', 400);
@@ -265,7 +289,11 @@ export async function validateAndInspectAuthString(params: {
     }
     await client.connect();
     const me = await client.getMe();
-    return extractAccountMeta(me);
+    const sessionCreatedAt = await fetchCurrentSessionCreatedAt(client);
+    return {
+      meta: extractAccountMeta(me),
+      sessionCreatedAt,
+    };
   } catch (err) {
     throw mapTelegramError(err);
   } finally {
@@ -407,40 +435,54 @@ export async function fetchLatestLoginCode(
 
 /**
  * Operation 3: Lightweight keep-alive ping using getMe() to keep the anchor session alive.
+ * Backfills `session_created_at` automatically if it is currently null in D1.
  */
 export async function pingSession(env: Env, accountId: string): Promise<TelegramAccountMeta> {
-  const meta = await withConnectedClient(env, accountId, async (client) => {
+  const existing = await getAccountById(env.DB, accountId);
+  const needsCreatedAt = !existing?.session_created_at;
+
+  const { meta, sessionCreatedAt } = await withConnectedClient(env, accountId, async (client) => {
     const me = await client.getMe();
-    return extractAccountMeta(me);
+    const createdAt = needsCreatedAt ? await fetchCurrentSessionCreatedAt(client) : null;
+    return { meta: extractAccountMeta(me), sessionCreatedAt: createdAt };
   });
-  await updateAccountMetaAndPing(env.DB, accountId, meta);
+  await updateAccountMetaAndPing(env.DB, accountId, meta, sessionCreatedAt);
   return meta;
 }
 
 /**
  * Operation 4a: List all active Telegram authorization sessions (Owner-only).
+ * Also updates `session_created_at` from the current session's `date_created`.
  */
 export async function listActiveSessions(
   env: Env,
   accountId: string
 ): Promise<ActiveSessionInfo[]> {
-  return withConnectedClient(env, accountId, async (client) => {
+  const { mapped, currentCreatedAt } = await withConnectedClient(env, accountId, async (client) => {
     const sessions = await client.getAuthorizationSessions();
-    return sessions.map((s) => ({
-      hash: s.id,
-      deviceModel: s.deviceModel || 'Unknown device',
-      platform: s.platform || 'Unknown',
-      systemVersion: s.systemVersion || '',
-      appName: s.appName || 'Telegram',
-      appVersion: s.appVersion || '',
-      country: s.country || '',
-      region: s.region || '',
-      ip: s.ipAddress || '',
-      dateCreated: s.date,
-      dateActive: s.lastActivity,
-      current: s.isCurrent,
-    }));
+    const createdAt = extractCurrentSessionCreatedAtFromList(sessions);
+    return {
+      currentCreatedAt: createdAt,
+      mapped: sessions.map((s) => ({
+        hash: s.id,
+        deviceModel: s.deviceModel || 'Unknown device',
+        platform: s.platform || 'Unknown',
+        systemVersion: s.systemVersion || '',
+        appName: s.appName || 'Telegram',
+        appVersion: s.appVersion || '',
+        country: s.country || '',
+        region: s.region || '',
+        ip: s.ipAddress || '',
+        dateCreated: s.date,
+        dateActive: s.lastActivity,
+        current: s.isCurrent,
+      })),
+    };
   });
+  if (currentCreatedAt) {
+    await setAccountSessionCreatedAt(env.DB, accountId, currentCreatedAt);
+  }
+  return mapped;
 }
 
 /**
@@ -689,6 +731,7 @@ export type VerifyCodeOutcome =
       status: 'signed_in';
       authString: string;
       meta: TelegramAccountMeta;
+      sessionCreatedAt: string | null;
     }
   | {
       status: 'password_required';
@@ -707,7 +750,11 @@ export async function verifyDirectLoginCodeStep(
   });
 
   let passwordRequired = false;
-  let signedInResult: { authString: string; meta: TelegramAccountMeta } | null = null;
+  let signedInResult: {
+    authString: string;
+    meta: TelegramAccountMeta;
+    sessionCreatedAt: string | null;
+  } | null = null;
 
   try {
     await client.connect();
@@ -746,9 +793,11 @@ export async function verifyDirectLoginCodeStep(
 
       const authString = await client.exportAuthString();
       const me = await client.getMe();
+      const sessionCreatedAt = await fetchCurrentSessionCreatedAt(client);
       signedInResult = {
         authString,
         meta: extractAccountMeta(me),
+        sessionCreatedAt,
       };
     }
   } catch (err) {
@@ -772,7 +821,7 @@ export async function verifyDirectLoginCodeStep(
 export async function verifyDirectLogin2FAStep(
   state: DirectLoginState,
   password: string
-): Promise<{ authString: string; meta: TelegramAccountMeta }> {
+): Promise<{ authString: string; meta: TelegramAccountMeta; sessionCreatedAt: string | null }> {
   const storage = deserializeStorageMap(state.storageDump);
   const client = createWorkerClient({
     storage,
@@ -788,9 +837,11 @@ export async function verifyDirectLogin2FAStep(
     }
     const authString = await client.exportAuthString();
     const me = await client.getMe();
+    const sessionCreatedAt = await fetchCurrentSessionCreatedAt(client);
     return {
       authString,
       meta: extractAccountMeta(me),
+      sessionCreatedAt,
     };
   } catch (err) {
     throw mapTelegramError(err);
@@ -830,6 +881,7 @@ export async function persistLinkedSession(
     storeCustomApi?: boolean;
     authString: string;
     meta: TelegramAccountMeta;
+    sessionCreatedAt?: string | null;
     targetAccountId?: string;
   }
 ): Promise<string> {
@@ -852,6 +904,7 @@ export async function persistLinkedSession(
       apiHashEnc,
       authStringEnc,
       meta: params.meta,
+      sessionCreatedAt: params.sessionCreatedAt ?? null,
     });
     return params.targetAccountId;
   }
@@ -862,6 +915,7 @@ export async function persistLinkedSession(
     apiHashEnc,
     authStringEnc,
     meta: params.meta,
+    sessionCreatedAt: params.sessionCreatedAt ?? null,
   });
   return created.id;
 }

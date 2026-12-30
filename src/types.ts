@@ -6,6 +6,8 @@ export interface Env {
 
 export type SessionStatus = 'active' | 'expired' | 'unlinked';
 
+export type WarmupStatus = 'warming' | 'verifying' | 'ready';
+
 export type ActorType = 'owner' | 'member' | 'system';
 
 export type AuditAction =
@@ -33,6 +35,7 @@ export interface TelegramAccountRecord {
   masked_phone: string | null;
   user_id: string | null;
   session_status: SessionStatus;
+  session_created_at: string | null;
   last_ping_at: string | null;
   last_otp_code_enc: string | null;
   last_otp_received_at: number;
@@ -47,6 +50,10 @@ export interface TelegramAccountOwnerView {
   username: string;
   maskedPhone: string;
   sessionStatus: SessionStatus;
+  sessionCreatedAt: string | null;
+  sessionAgeSeconds: number;
+  warmupStatus: WarmupStatus;
+  warmupRemainingSeconds: number;
   lastPingAt: string | null;
   createdAt: string;
   hasCustomApi: boolean;
@@ -56,6 +63,7 @@ export interface TelegramAccountMemberView {
   id: string;
   label: string;
   status: SessionStatus;
+  warmupStatus: WarmupStatus;
 }
 
 export interface MemberRecord {

@@ -135,6 +135,29 @@
     ageEl.textContent = parts.join(' · ');
   }
 
+  function formatWarmupRemaining(seconds) {
+    const s = Math.max(0, Math.floor(seconds || 0));
+    if (s >= 3600) return t('warmupHoursLeft', { n: Math.ceil(s / 3600) });
+    return t('warmupMinutesLeft', { n: Math.max(1, Math.ceil(s / 60)) });
+  }
+
+  function renderOwnerWarmupBanner(acc) {
+    const banner = document.getElementById('owner-warmup-banner');
+    if (!acc || acc.warmupStatus === 'ready') {
+      banner.className = 'warmup-banner hidden';
+      banner.innerHTML = '';
+      return;
+    }
+    if (acc.warmupStatus === 'warming') {
+      const rem = formatWarmupRemaining(acc.warmupRemainingSeconds);
+      banner.className = 'warmup-banner';
+      banner.innerHTML = `${icon('clock', 'icon-sm')}<div><div class="warmup-title">${escapeHtml(t('warmupWarmingTitle'))} · ${escapeHtml(rem)}</div><div>${escapeHtml(t('warmupWarmingBody'))}</div></div>`;
+      return;
+    }
+    banner.className = 'warmup-banner warmup-banner-subtle';
+    banner.innerHTML = `${icon('clock', 'icon-sm')}<span>${escapeHtml(t('warmupVerifyingBody'))}</span>`;
+  }
+
   function renderOtpTab() {
     renderOtpSwitcher();
     const acc = getSelectedAccount();
@@ -142,6 +165,7 @@
     const metaEl = document.getElementById('otp-account-meta');
     const chipEl = document.getElementById('otp-status-chip');
     const boxesEl = document.getElementById('owner-otp-boxes');
+    const uniqueHint = document.getElementById('owner-unique-hint');
     const fetchBtn = document.getElementById('owner-fetch-otp-btn');
 
     if (!acc) {
@@ -149,8 +173,10 @@
       metaEl.textContent = '';
       chipEl.className = 'chip chip-warn';
       chipEl.innerHTML = `<span class="status-dot dot-warn"></span><span>${escapeHtml(t('unlinked'))}</span>`;
+      renderOwnerWarmupBanner(null);
       renderOtpBoxes(boxesEl, null, false);
       ownerCopyBtn.classList.add('hidden');
+      uniqueHint.classList.add('hidden');
       fetchBtn.disabled = true;
       return;
     }
@@ -161,14 +187,17 @@
     const ok = acc.sessionStatus === 'active';
     chipEl.className = `chip ${ok ? 'chip-ok' : 'chip-danger'}`;
     chipEl.innerHTML = `<span class="status-dot ${ok ? 'dot-ok' : 'dot-danger'}"></span><span>${escapeHtml(t(acc.sessionStatus))}</span>`;
+    renderOwnerWarmupBanner(acc);
 
     const currentOtp = otpByAccount.get(acc.id);
     if (currentOtp) {
       renderOtpBoxes(boxesEl, currentOtp.code, false);
       ownerCopyBtn.classList.remove('hidden');
+      uniqueHint.classList.remove('hidden');
     } else {
       renderOtpBoxes(boxesEl, null, false);
       ownerCopyBtn.classList.add('hidden');
+      uniqueHint.classList.add('hidden');
     }
     renderOtpAge();
   }
@@ -288,6 +317,13 @@
             <div class="list-primary">
               <span class="status-dot ${dot}"></span>
               <span>${escapeHtml(a.label)}</span>
+              ${
+                a.warmupStatus === 'warming'
+                  ? `<span class="chip chip-warn">${escapeHtml(t('warmupChipWarming', { t: formatWarmupRemaining(a.warmupRemainingSeconds) }))}</span>`
+                  : a.warmupStatus === 'verifying'
+                  ? `<span class="chip">${escapeHtml(t('warmupChipVerifying'))}</span>`
+                  : ''
+              }
               ${a.hasCustomApi ? `<span class="chip chip-accent">${escapeHtml(t('customApiBadge'))}</span>` : ''}
             </div>
             <div class="list-secondary">

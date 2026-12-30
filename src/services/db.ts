@@ -11,6 +11,7 @@ import type {
   TelegramAccountMeta,
   TelegramAccountOwnerView,
   TelegramAccountRecord,
+  WarmupStatus,
 } from '../types.ts';
 import { generateBase64Key } from './crypto.ts';
 
@@ -50,6 +51,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     masked_phone TEXT,
     user_id TEXT,
     session_status TEXT NOT NULL DEFAULT 'active' CHECK (session_status IN ('active', 'expired', 'unlinked')),
+    session_created_at TEXT,
     last_ping_at TEXT,
     last_otp_code_enc TEXT,
     last_otp_received_at INTEGER NOT NULL DEFAULT 0,
@@ -203,11 +205,22 @@ export async function migrateLegacySingleAccountIfNeeded(db: D1Database): Promis
   return true;
 }
 
+async function ensureTelegramAccountColumns(db: D1Database): Promise<void> {
+  const { results } = await db
+    .prepare('PRAGMA table_info(telegram_accounts)')
+    .all<{ name: string }>();
+  const cols = new Set(results.map((r) => r.name));
+  if (!cols.has('session_created_at')) {
+    await db.prepare('ALTER TABLE telegram_accounts ADD COLUMN session_created_at TEXT').run();
+  }
+}
+
 export async function ensureSchema(db: D1Database): Promise<void> {
   if (schemaEnsured) return;
   const statements = SCHEMA_STATEMENTS.map((sql) => db.prepare(sql));
   await db.batch(statements);
   await ensureAuditLogAccountColumns(db);
+  await ensureTelegramAccountColumns(db);
   await migrateLegacySingleAccountIfNeeded(db);
   schemaEnsured = true;
 }
@@ -322,7 +335,59 @@ export async function isAppInitialized(db: D1Database): Promise<boolean> {
 // Telegram Accounts (Multi-Account)
 // ---------------------------------------------------------------------------
 
-export function toAccountOwnerView(row: TelegramAccountRecord): TelegramAccountOwnerView {
+export const WARMUP_24H_SECONDS = 86_400;
+export const WARMUP_48H_SECONDS = 172_800;
+
+export interface WarmupInfo {
+  sessionAgeSeconds: number;
+  warmupStatus: WarmupStatus;
+  warmupRemainingSeconds: number;
+}
+
+/**
+ * Compute Telegram session warm-up status using real `session_created_at`
+ * (Telegram `date_created`), falling back to D1 `created_at` only if null/invalid.
+ */
+export function computeWarmupStatus(
+  sessionCreatedAt: string | null | undefined,
+  rowCreatedAt: string,
+  nowMs = Date.now()
+): WarmupInfo {
+  const parsedSession = sessionCreatedAt ? Date.parse(sessionCreatedAt) : NaN;
+  const parsedRow = Date.parse(rowCreatedAt);
+  const baseMs = !Number.isNaN(parsedSession)
+    ? parsedSession
+    : !Number.isNaN(parsedRow)
+    ? parsedRow
+    : nowMs;
+
+  const sessionAgeSeconds = Math.max(0, Math.floor((nowMs - baseMs) / 1000));
+  if (sessionAgeSeconds < WARMUP_24H_SECONDS) {
+    return {
+      sessionAgeSeconds,
+      warmupStatus: 'warming',
+      warmupRemainingSeconds: WARMUP_24H_SECONDS - sessionAgeSeconds,
+    };
+  }
+  if (sessionAgeSeconds < WARMUP_48H_SECONDS) {
+    return {
+      sessionAgeSeconds,
+      warmupStatus: 'verifying',
+      warmupRemainingSeconds: 0,
+    };
+  }
+  return {
+    sessionAgeSeconds,
+    warmupStatus: 'ready',
+    warmupRemainingSeconds: 0,
+  };
+}
+
+export function toAccountOwnerView(
+  row: TelegramAccountRecord,
+  nowMs = Date.now()
+): TelegramAccountOwnerView {
+  const warmup = computeWarmupStatus(row.session_created_at, row.created_at, nowMs);
   return {
     id: row.id,
     label: row.label,
@@ -330,21 +395,36 @@ export function toAccountOwnerView(row: TelegramAccountRecord): TelegramAccountO
     username: row.username || '',
     maskedPhone: row.masked_phone || 'Hidden',
     sessionStatus: row.session_status,
+    sessionCreatedAt: row.session_created_at ?? null,
+    sessionAgeSeconds: warmup.sessionAgeSeconds,
+    warmupStatus: warmup.warmupStatus,
+    warmupRemainingSeconds: warmup.warmupRemainingSeconds,
     lastPingAt: row.last_ping_at,
     createdAt: row.created_at,
     hasCustomApi: Boolean(row.api_id_enc && row.api_hash_enc),
   };
 }
 
-export function toAccountMemberView(row: {
-  id: string;
-  label: string;
-  session_status: SessionStatus;
-}): TelegramAccountMemberView {
+export function toAccountMemberView(
+  row: {
+    id: string;
+    label: string;
+    session_status: SessionStatus;
+    session_created_at?: string | null;
+    created_at?: string;
+  },
+  nowMs = Date.now()
+): TelegramAccountMemberView {
+  const warmup = computeWarmupStatus(
+    row.session_created_at ?? null,
+    row.created_at ?? new Date(nowMs).toISOString(),
+    nowMs
+  );
   return {
     id: row.id,
     label: row.label,
     status: row.session_status,
+    warmupStatus: warmup.warmupStatus,
   };
 }
 
@@ -381,6 +461,7 @@ export async function createAccountRecord(
     apiHashEnc: string | null;
     authStringEnc: string;
     meta: TelegramAccountMeta;
+    sessionCreatedAt?: string | null;
   }
 ): Promise<TelegramAccountRecord> {
   const id = input.id ?? crypto.randomUUID();
@@ -390,9 +471,9 @@ export async function createAccountRecord(
       `INSERT INTO telegram_accounts (
         id, label, api_id_enc, api_hash_enc, auth_string_enc,
         display_name, username, masked_phone, user_id,
-        session_status, last_ping_at, last_otp_code_enc,
+        session_status, session_created_at, last_ping_at, last_otp_code_enc,
         last_otp_received_at, last_otp_fetched_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, 0, 0, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL, 0, 0, ?)`
     )
     .bind(
       id,
@@ -404,6 +485,7 @@ export async function createAccountRecord(
       input.meta.username,
       input.meta.maskedPhone,
       input.meta.userId,
+      input.sessionCreatedAt ?? null,
       now,
       now
     )
@@ -421,6 +503,7 @@ export async function updateAccountSession(
     apiHashEnc?: string | null;
     authStringEnc: string;
     meta: TelegramAccountMeta;
+    sessionCreatedAt?: string | null;
   }
 ): Promise<void> {
   const now = new Date().toISOString();
@@ -437,6 +520,7 @@ export async function updateAccountSession(
              masked_phone = ?,
              user_id = ?,
              session_status = 'active',
+             session_created_at = ?,
              last_ping_at = ?,
              last_otp_code_enc = NULL,
              last_otp_received_at = 0,
@@ -452,6 +536,7 @@ export async function updateAccountSession(
         input.meta.username,
         input.meta.maskedPhone,
         input.meta.userId,
+        input.sessionCreatedAt ?? null,
         now,
         accountId
       )
@@ -470,6 +555,7 @@ export async function updateAccountSession(
            masked_phone = ?,
            user_id = ?,
            session_status = 'active',
+           session_created_at = ?,
            last_ping_at = ?,
            last_otp_code_enc = NULL,
            last_otp_received_at = 0,
@@ -484,6 +570,7 @@ export async function updateAccountSession(
       input.meta.username,
       input.meta.maskedPhone,
       input.meta.userId,
+      input.sessionCreatedAt ?? null,
       now,
       accountId
     )
@@ -493,7 +580,8 @@ export async function updateAccountSession(
 export async function updateAccountMetaAndPing(
   db: D1Database,
   accountId: string,
-  meta: TelegramAccountMeta
+  meta: TelegramAccountMeta,
+  sessionCreatedAt?: string | null
 ): Promise<void> {
   const now = new Date().toISOString();
   await db
@@ -504,10 +592,30 @@ export async function updateAccountMetaAndPing(
            masked_phone = ?,
            user_id = ?,
            session_status = 'active',
+           session_created_at = COALESCE(?, session_created_at),
            last_ping_at = ?
        WHERE id = ?`
     )
-    .bind(meta.firstName, meta.username, meta.maskedPhone, meta.userId, now, accountId)
+    .bind(
+      meta.firstName,
+      meta.username,
+      meta.maskedPhone,
+      meta.userId,
+      sessionCreatedAt ?? null,
+      now,
+      accountId
+    )
+    .run();
+}
+
+export async function setAccountSessionCreatedAt(
+  db: D1Database,
+  accountId: string,
+  sessionCreatedAt: string
+): Promise<void> {
+  await db
+    .prepare('UPDATE telegram_accounts SET session_created_at = ? WHERE id = ?')
+    .bind(sessionCreatedAt, accountId)
     .run();
 }
 
@@ -547,15 +655,21 @@ export async function getMemberAccountsMinimal(
 ): Promise<TelegramAccountMemberView[]> {
   const { results } = await db
     .prepare(
-      `SELECT ta.id, ta.label, ta.session_status
+      `SELECT ta.id, ta.label, ta.session_status, ta.session_created_at, ta.created_at
        FROM telegram_accounts ta
        INNER JOIN member_accounts ma ON ma.account_id = ta.id
        WHERE ma.member_id = ?
        ORDER BY ta.created_at ASC`
     )
     .bind(memberId)
-    .all<{ id: string; label: string; session_status: SessionStatus }>();
-  return results.map(toAccountMemberView);
+    .all<{
+      id: string;
+      label: string;
+      session_status: SessionStatus;
+      session_created_at: string | null;
+      created_at: string;
+    }>();
+  return results.map((row) => toAccountMemberView(row));
 }
 
 export async function memberHasAccountAccess(

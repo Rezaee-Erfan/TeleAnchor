@@ -33,6 +33,9 @@ TeleAnchor keeps one or more Telegram MTProto sessions securely inside your own 
    - Your **Owner password** → opens the Owner Dashboard (`OTP`, `Accounts`, `Team`, `Logs`, `Settings`)
    - A **Member access key** (`OTP-XXXX-XXXX-XXXX`) → opens the minimal OTP Portal
 
+> **New Telegram sessions (24–48h warm-up):** Newly created sessions need 24–48 hours before login codes work reliably—do **not** log out of your primary device until you pass a real test login with a TeleAnchor code. Imported older sessions skip this wait based on Telegram's real `date_created`.
+> **Different code than your phone?** That is normal—Telegram generates a unique valid login code for each active session.
+
 ---
 
 ## Security Boundary

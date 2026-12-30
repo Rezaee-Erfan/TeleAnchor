@@ -107,7 +107,7 @@ setupRoutes.post('/complete-import', async (c) => {
   const label = sanitizeLabel(body.label, 'Primary Account');
 
   try {
-    const meta = await validateAndInspectAuthString({
+    const { meta, sessionCreatedAt } = await validateAndInspectAuthString({
       apiId: apiCreds.apiId,
       apiHash: apiCreds.apiHash,
       authString,
@@ -119,6 +119,7 @@ setupRoutes.post('/complete-import', async (c) => {
       label,
       authString,
       meta,
+      sessionCreatedAt,
     });
     await setConfigs(c.env.DB, [
       ['owner_password_hash', hash],
@@ -265,6 +266,7 @@ setupRoutes.post('/direct/verify-code', async (c) => {
       label,
       authString: outcome.authString,
       meta: outcome.meta,
+      sessionCreatedAt: outcome.sessionCreatedAt,
     });
     await setConfigs(c.env.DB, [
       ['owner_password_hash', state.ownerPasswordHash],
@@ -337,6 +339,7 @@ setupRoutes.post('/direct/verify-2fa', async (c) => {
       label,
       authString: outcome.authString,
       meta: outcome.meta,
+      sessionCreatedAt: outcome.sessionCreatedAt,
     });
     await setConfigs(c.env.DB, [
       ['owner_password_hash', state.ownerPasswordHash],

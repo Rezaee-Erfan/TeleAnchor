@@ -726,17 +726,18 @@ svg.icon-sm {
   color: var(--accent);
 }
 
-/* Signature 5-Box OTP Card */
+/* Signature 5/6-Box OTP Card */
 .otp-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
   direction: ltr;
-  margin-block: 16px 12px;
+  margin-block: 16px 10px;
 }
 
 .otp-cell {
-  height: 62px;
+  min-width: 0;
+  height: 58px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-hairline);
   background: var(--bg-subtle);
@@ -744,7 +745,7 @@ svg.icon-sm {
   place-items: center;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 28px;
+  font-size: clamp(22px, 6.4vw, 28px);
   font-weight: 700;
   color: var(--text-primary);
   user-select: all;
@@ -767,6 +768,49 @@ svg.icon-sm {
   height: 24px;
   border-radius: var(--radius-md);
   background: var(--border-hairline);
+}
+
+.otp-unique-hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin: 0 0 12px;
+}
+
+/* Warm-up notice (amber hairline, zero blur/gradient/pulse) */
+.warmup-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  margin-top: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--status-warn);
+  background: var(--status-warn-soft);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.warmup-banner .icon {
+  color: var(--status-warn);
+  margin-top: 1px;
+}
+
+.warmup-banner-subtle {
+  border-color: var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.warmup-banner-subtle .icon {
+  color: var(--text-secondary);
+}
+
+.warmup-title {
+  font-weight: 700;
+  color: var(--status-warn);
+  margin-bottom: 2px;
 }
 
 .otp-progress {
